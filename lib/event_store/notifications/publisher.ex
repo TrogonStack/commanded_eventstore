@@ -23,6 +23,9 @@ defmodule EventStore.Notifications.Publisher do
     * When the reads cannot serve a notification (e.g. after the publisher starts, or when a read
       fails) its range is read from its own stream, as before.
 
+    * When a `$all` notification does not start after the previous one ended, the event store has
+      been reset while the publisher was running, and the recent reads are forgotten.
+
   Each topic is still sent exactly one broadcast per notification, containing only the
   notification's range, in the order the notifications are received. A persistent subscription
   which has caught up from storage ignores a broadcast starting with an event it has already
@@ -48,6 +51,8 @@ defmodule EventStore.Notifications.Publisher do
       :serializer,
       :subscribe_to,
       :last_all_stream_version,
+      # The end of the most recent `$all` notification
+      :last_all_notified,
       checkout_opts: [],
       correlation_id_type: "uuid",
       causation_id_type: "uuid",
@@ -89,10 +94,33 @@ defmodule EventStore.Notifications.Publisher do
 
   # Fetch events from storage and pass onwards to subscribers
   def handle_events(notifications, _from, state) do
-    state = Enum.reduce(notifications, state, &publish/2)
+    state =
+      Enum.reduce(notifications, state, fn notification, state ->
+        publish(notification, track_all_stream(notification, state))
+      end)
 
     {:noreply, [], state}
   end
+
+  # `$all` notifications arrive in order, each starting after the previous one ended. One which
+  # does not means the event store was reset (e.g. its tables truncated and reinitialised) while
+  # the publisher was running: the `$all` stream's numbering restarted, and the recent reads hold
+  # events which no longer exist under those numbers, so they are forgotten.
+  defp track_all_stream(%Notification{stream_uuid: @all_stream} = notification, %State{} = state) do
+    %Notification{from_stream_version: from, to_stream_version: to} = notification
+    %State{last_all_notified: last} = state
+
+    state =
+      if is_integer(last) and from <= last do
+        %State{state | last_all_stream_version: nil, recent_reads: {%{}, %{}}}
+      else
+        state
+      end
+
+    %State{state | last_all_notified: to}
+  end
+
+  defp track_all_stream(%Notification{}, %State{} = state), do: state
 
   # Always publish to the `$all` stream, but only publish to a single stream when it has subscribers.
   defp publish(%Notification{stream_uuid: stream_uuid} = notification, %State{} = state) do
