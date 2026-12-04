@@ -167,6 +167,61 @@ defmodule EventStore.Subscriptions.SubscriptionCatchUpTest do
     end
   end
 
+  describe "hard deleted latest event received while waiting for acks" do
+    setup do
+      restart_event_store_with_config(enable_hard_deletes: true)
+    end
+
+    test "should settle as subscribed once acked when the subscription was at max capacity" do
+      stream1_uuid = UUID.uuid4()
+      stream2_uuid = UUID.uuid4()
+      stream3_uuid = UUID.uuid4()
+
+      {:ok, subscription} =
+        subscribe_to_all_streams(UUID.uuid4(), self(), buffer_size: 1, max_size: 1)
+
+      append_to_stream(stream1_uuid, 1)
+      assert_receive {:events, [%RecordedEvent{event_number: 1} = first]}
+
+      append_to_stream(stream2_uuid, 1)
+      wait_until(fn -> fsm(subscription).state == :max_capacity end)
+
+      # Only recorded as received, since the subscription is at capacity.
+      append_to_stream(stream3_uuid, 1)
+      wait_until(fn -> fsm(subscription).data.last_received == 3 end)
+
+      :ok = EventStore.delete_stream(stream3_uuid, 1, :hard)
+
+      :ok = Subscription.ack(subscription, first)
+      assert_receive {:events, [%RecordedEvent{event_number: 2} = second]}
+      :ok = Subscription.ack(subscription, second)
+
+      wait_until(fn -> fsm(subscription).state == :subscribed end)
+
+      append_to_stream(stream1_uuid, 1, 1)
+      assert_receive {:events, [%RecordedEvent{event_number: 4}]}
+    end
+  end
+
+  defp fsm(subscription) do
+    %Subscription{subscription: fsm} = :sys.get_state(subscription)
+    fsm
+  end
+
+  defp wait_until(fun, attempts \\ 100) do
+    cond do
+      fun.() ->
+        :ok
+
+      attempts == 0 ->
+        flunk("condition was not met in time")
+
+      true ->
+        Process.sleep(20)
+        wait_until(fun, attempts - 1)
+    end
+  end
+
   defp assert_last_ack(subscription, expected_ack) do
     last_seen = Subscription.last_seen(subscription)
 
