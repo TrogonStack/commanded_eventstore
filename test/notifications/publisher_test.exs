@@ -488,6 +488,26 @@ defmodule EventStore.Notifications.PublisherTest do
       end
     end
 
+    test "hard and re-created while the deleted events are cached" do
+      stream_uuid = UUID.uuid4()
+
+      stream_collector = start_collector(stream_uuid, @deleting_store)
+
+      append(stream_uuid, ["d1", "d2"])
+
+      await_last(stream_collector, [stream_uuid], "d2")
+
+      :ok = EventStore.delete_stream(stream_uuid, :any_version, :hard, name: @deleting_store)
+
+      append(stream_uuid, ["n1", "n2"])
+      append(stream_uuid, ["last"])
+
+      await_last(stream_collector, [stream_uuid])
+
+      assert stream_collector |> received_batches() |> Enum.map(&labels/1) ==
+               [["d1", "d2"], ["n1", "n2"], ["last"]]
+    end
+
     test "hard before the publisher read its events" do
       %{stream_collector: stream_collector, deleted_collector: deleted_collector} =
         hard_delete_before_publishing()
