@@ -203,6 +203,44 @@ defmodule EventStore.Subscriptions.SubscriptionCatchUpTest do
     end
   end
 
+  describe "hard deleted latest event received while catching up" do
+    setup do
+      restart_event_store_with_config(enable_hard_deletes: true)
+    end
+
+    test "should settle as subscribed once acked" do
+      for _ <- 1..3, do: append_to_stream(UUID.uuid4(), 1)
+
+      {:ok, subscription} =
+        EventStore.subscribe_to_all_streams(UUID.uuid4(), self(),
+          buffer_size: 1,
+          start_from: 0
+        )
+
+      assert_receive {:events, [%RecordedEvent{event_number: 1} = first]}
+      wait_until(fn -> fsm(subscription).state == :catching_up end)
+
+      # Only recorded as received, since the subscription is still catching up.
+      deleted_uuid = UUID.uuid4()
+      append_to_stream(deleted_uuid, 1)
+      wait_until(fn -> fsm(subscription).data.last_received == 4 end)
+
+      :ok = EventStore.delete_stream(deleted_uuid, 1, :hard)
+
+      :ok = Subscription.ack(subscription, first)
+
+      for number <- 2..3 do
+        assert_receive {:events, [%RecordedEvent{event_number: ^number} = event]}
+        :ok = Subscription.ack(subscription, event)
+      end
+
+      wait_until(fn -> fsm(subscription).state == :subscribed end)
+
+      append_to_stream(UUID.uuid4(), 1)
+      assert_receive {:events, [%RecordedEvent{event_number: 5}]}
+    end
+  end
+
   defp fsm(subscription) do
     %Subscription{subscription: fsm} = :sys.get_state(subscription)
     fsm
