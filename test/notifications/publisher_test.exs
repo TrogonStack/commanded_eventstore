@@ -5,6 +5,7 @@ defmodule EventStore.Notifications.PublisherTest do
 
   alias EventStore.{PubSub, UUID, Wait}
   alias EventStore.Notifications.Publisher
+  alias EventStore.Storage.Initializer
   alias TestEventStore, as: EventStore
 
   @publisher Module.concat([TestEventStore, Publisher])
@@ -138,6 +139,31 @@ defmodule EventStore.Notifications.PublisherTest do
 
       assert labels(stream_events) == expected[subscribed_stream]
       assert event_numbers(stream_events) == [1, 2, 3, 4]
+    end
+
+    # The `$all` stream's numbering restarts when the event store is reset under a running
+    # publisher, so events must not be served from reads made before the reset.
+    test "appended after the event store is reset", %{conn: conn, config: config} do
+      stream_uuid = UUID.uuid4()
+      all_collector = start_collector("$all")
+
+      before_reset = Enum.map(1..50, &"before.#{&1}")
+      Enum.each(before_reset, &append(stream_uuid, [&1]))
+      append(stream_uuid, ["last"])
+      await_last(all_collector, [stream_uuid])
+      stop_collector(all_collector)
+
+      Initializer.reset!(conn, config)
+
+      all_collector = start_collector("$all")
+      after_reset = Enum.map(1..60, &"after.#{&1}")
+      Enum.each(after_reset, &append(stream_uuid, [&1]))
+      append(stream_uuid, ["last"])
+
+      all_events = await_last(all_collector, [stream_uuid])
+
+      assert labels(all_events) == after_reset ++ ["last"]
+      assert event_numbers(all_events) == Enum.to_list(1..61)
     end
 
     test "to a stream subscribed after events have been appended" do
