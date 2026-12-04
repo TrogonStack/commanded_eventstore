@@ -56,7 +56,8 @@ defmodule EventStore.Notifications.Publisher do
       checkout_opts: [],
       correlation_id_type: "uuid",
       causation_id_type: "uuid",
-      # Events from the two most recent `$all` stream reads, grouped by stream (`$all` included)
+      # Events from the two most recent `$all` stream reads, indexed by `$all` position and by
+      # `{stream_id, stream_version}`, so a notification looks up only its own range
       recent_reads: {%{}, %{}}
     ]
 
@@ -198,12 +199,20 @@ defmodule EventStore.Notifications.Publisher do
         %State{recent_reads: {latest, _previous}} = state
         %RecordedEvent{event_number: last} = List.last(events)
 
-        events_by_stream =
-          events
-          |> Enum.group_by(& &1.stream_uuid)
-          |> Map.put(@all_stream, events)
+        index =
+          Enum.reduce(events, %{}, fn %RecordedEvent{} = event, index ->
+            %RecordedEvent{
+              event_number: event_number,
+              stream_id: stream_id,
+              stream_version: stream_version
+            } = event
 
-        %State{state | last_all_stream_version: last, recent_reads: {events_by_stream, latest}}
+            index
+            |> Map.put(event_number, event)
+            |> Map.put({stream_id, stream_version}, event)
+          end)
+
+        %State{state | last_all_stream_version: last, recent_reads: {index, latest}}
 
       _no_events_or_failed ->
         state
@@ -222,35 +231,33 @@ defmodule EventStore.Notifications.Publisher do
 
     %State{recent_reads: {latest, previous}} = state
 
-    version =
-      if stream_uuid == @all_stream,
-        do: & &1.event_number,
-        else: & &1.stream_version
-
-    # A stream deleted and created again under the same UUID restarts at version 1, so the events
-    # of an earlier incarnation are told apart by the stream's id.
-    incarnation =
-      if stream_uuid == @all_stream,
-        do: fn _event -> true end,
-        else: &(&1.stream_id == stream_id)
-
     events =
-      (Map.get(previous, stream_uuid, []) ++ Map.get(latest, stream_uuid, []))
-      |> Enum.filter(incarnation)
-      |> Enum.filter(&(version.(&1) >= from and version.(&1) <= to))
-      |> Enum.uniq_by(version)
-      |> Enum.sort_by(version)
+      Enum.reduce_while(from..to//1, [], fn version, events ->
+        case lookup(latest, previous, cache_key(stream_uuid, stream_id, version)) do
+          {:ok, event} -> {:cont, [event | events]}
+          :error -> {:halt, :error}
+        end
+      end)
 
     cond do
-      length(events) != to - from + 1 ->
+      events == :error ->
         :error
 
       stream_uuid == @all_stream ->
-        {:ok, events}
+        {:ok, Enum.reverse(events)}
 
       true ->
-        {:ok, Enum.map(events, &%{&1 | event_number: &1.stream_version})}
+        {:ok, events |> Enum.reverse() |> Enum.map(&%{&1 | event_number: &1.stream_version})}
     end
+  end
+
+  # `$all` events are cached by position. A stream's events are cached by stream id and version,
+  # because a stream deleted and created again under the same UUID restarts at version 1.
+  defp cache_key(@all_stream, _stream_id, version), do: version
+  defp cache_key(_stream_uuid, stream_id, version), do: {stream_id, version}
+
+  defp lookup(latest, previous, key) do
+    with :error <- Map.fetch(latest, key), do: Map.fetch(previous, key)
   end
 
   defp read_events(%Notification{} = notification, %State{} = state) do

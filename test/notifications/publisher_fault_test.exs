@@ -202,11 +202,11 @@ defmodule EventStore.Notifications.PublisherFaultTest do
       assert stream_batches |> Enum.concat() |> event_numbers() == [3, 4, 5, 6]
       assert stream_batches |> Enum.concat() |> stream_versions() == [3, 4, 5, 6]
 
-      %{last_all_stream_version: last, recent_reads: {%{"$all" => cached}, _previous}} =
+      %{last_all_stream_version: last, recent_reads: {latest, _previous}} =
         :sys.get_state(@store_publisher).state
 
       assert last == List.last(stored).event_number
-      assert List.last(cached).event_number == last
+      assert %{event_number: ^last} = Map.fetch!(latest, last)
     end
   end
 end

@@ -635,7 +635,11 @@ defmodule EventStore.Notifications.PublisherTest do
       assert Enum.all?(
                Tuple.to_list(:sys.get_state(@publisher).state.recent_reads),
                fn reads ->
-                 reads |> Map.get(stream_uuid, []) |> labels() |> Enum.all?(&(&1 != "second"))
+                 reads
+                 |> Map.values()
+                 |> Enum.filter(&(&1.stream_uuid == stream_uuid))
+                 |> labels()
+                 |> Enum.all?(&(&1 != "second"))
                end
              )
 
@@ -692,9 +696,10 @@ defmodule EventStore.Notifications.PublisherTest do
     {:ok, [_ | _] = events} = EventStore.read_all_streams_backward(-1, 1)
     last = hd(events).event_number
 
-    assert %{last_all_stream_version: ^last, recent_reads: {%{"$all" => cached}, _previous}} =
+    assert %{
+             last_all_stream_version: ^last,
+             recent_reads: {%{^last => %{event_number: ^last}}, _previous}
+           } =
              :sys.get_state(@publisher).state
-
-    assert List.last(cached).event_number == last
   end
 end
