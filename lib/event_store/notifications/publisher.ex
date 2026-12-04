@@ -194,29 +194,59 @@ defmodule EventStore.Notifications.Publisher do
       to_stream_version: max(to, from + @read_ahead - 1)
     }
 
-    case read_events(notification, state) do
-      {@all_stream, [_ | _] = events} ->
-        %State{recent_reads: {latest, _previous}} = state
-        %RecordedEvent{event_number: last} = List.last(events)
+    case read_recorded_events(notification, state) do
+      {:ok, recorded_events} ->
+        case deserialize_prefix(recorded_events, state) do
+          [] -> state
+          events -> cache_read(state, events)
+        end
 
-        index =
-          Enum.reduce(events, %{}, fn %RecordedEvent{} = event, index ->
-            %RecordedEvent{
-              event_number: event_number,
-              stream_id: stream_id,
-              stream_version: stream_version
-            } = event
-
-            index
-            |> Map.put(event_number, event)
-            |> Map.put({stream_id, stream_version}, event)
-          end)
-
-        %State{state | last_all_stream_version: last, recent_reads: {index, latest}}
-
-      _no_events_or_failed ->
+      nil ->
         state
     end
+  end
+
+  defp cache_read(%State{} = state, events) do
+    %State{recent_reads: {latest, _previous}} = state
+    %RecordedEvent{event_number: last} = List.last(events)
+
+    index =
+      Enum.reduce(events, %{}, fn %RecordedEvent{} = event, index ->
+        %RecordedEvent{
+          event_number: event_number,
+          stream_id: stream_id,
+          stream_version: stream_version
+        } = event
+
+        index
+        |> Map.put(event_number, event)
+        |> Map.put({stream_id, stream_version}, event)
+      end)
+
+    %State{state | last_all_stream_version: last, recent_reads: {index, latest}}
+  end
+
+  # An event the read ahead cannot deserialize (e.g. of a type this node cannot load) ends the
+  # events which are kept. The notifications covered by them are served from the read, and the
+  # notification of the event itself reads its own range, failing as it would without a read
+  # ahead, after the events before it have been broadcast.
+  defp deserialize_prefix(recorded_events, %State{serializer: serializer}) do
+    recorded_events
+    |> Enum.reduce_while([], fn recorded_event, events ->
+      try do
+        {:cont, [RecordedEvent.deserialize(recorded_event, serializer) | events]}
+      rescue
+        error ->
+          Logger.warning(
+            "EventStore notifications failed to read ahead past event " <>
+              "#{recorded_event.event_number} due to: " <>
+              Exception.format(:error, error, __STACKTRACE__)
+          )
+
+          {:halt, events}
+      end
+    end)
+    |> Enum.reverse()
   end
 
   # The notification's range taken from the two most recent reads, numbered as a read of its
@@ -260,9 +290,16 @@ defmodule EventStore.Notifications.Publisher do
     with :error <- Map.fetch(latest, key), do: Map.fetch(previous, key)
   end
 
-  defp read_events(%Notification{} = notification, %State{} = state) do
+  defp read_events(%Notification{stream_uuid: stream_uuid} = notification, %State{} = state) do
+    with {:ok, recorded_events} <- read_recorded_events(notification, state) do
+      %State{serializer: serializer} = state
+
+      {stream_uuid, deserialize_recorded_events(recorded_events, serializer)}
+    end
+  end
+
+  defp read_recorded_events(%Notification{} = notification, %State{} = state) do
     %Notification{
-      stream_uuid: stream_uuid,
       stream_id: stream_id,
       from_stream_version: from_stream_version,
       to_stream_version: to_stream_version
@@ -273,7 +310,6 @@ defmodule EventStore.Notifications.Publisher do
       query_timeout: query_timeout,
       checkout_opts: checkout_opts,
       schema: schema,
-      serializer: serializer,
       correlation_id_type: correlation_id_type,
       causation_id_type: causation_id_type
     } = state
@@ -291,9 +327,7 @@ defmodule EventStore.Notifications.Publisher do
 
       case Storage.read_stream_forward(conn, stream_id, from_stream_version, count, opts) do
         {:ok, events} ->
-          deserialized_events = deserialize_recorded_events(events, serializer)
-
-          {stream_uuid, deserialized_events}
+          {:ok, events}
 
         {:error, error} ->
           Logger.error(
