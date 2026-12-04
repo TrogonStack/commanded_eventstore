@@ -514,13 +514,12 @@ defmodule EventStore.Subscriptions.SubscriptionFsm do
       {:ok, []} ->
         data = reset_retry_attempt(data)
 
-        if last_sent == last_received do
-          # Subscriber is up-to-date with latest published events
-          %__MODULE__{fsm | state: :subscribed, data: data}
-        else
-          # Need to catch-up with events published while catching up
-          %__MODULE__{fsm | state: :request_catch_up, data: data}
-        end
+        # An empty read means nothing at or before the latest received event is left to deliver:
+        # event numbers are committed in order, so a received event that cannot be read was
+        # hard deleted. Reading again would only loop until another event is appended.
+        data = %SubscriptionState{data | last_sent: max(last_sent, last_received)}
+
+        %__MODULE__{fsm | state: :subscribed, data: data}
 
       {:ok, events} ->
         data = reset_retry_attempt(data)
