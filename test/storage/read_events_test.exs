@@ -23,7 +23,7 @@ defmodule EventStore.Storage.ReadEventsTest do
 
       assert {:ok, [read_event]} = read_stream_forward(context, stream_id, 0, 1_000)
 
-      assert recorded_event == read_event
+      assert %RecordedEvent{recorded_event | stream_id: stream_id} == read_event
       assert read_event.event_id == recorded_event.event_id
       assert read_event.event_number == 1
       assert read_event.stream_uuid == stream_uuid
@@ -43,7 +43,7 @@ defmodule EventStore.Storage.ReadEventsTest do
       :ok = append(context, stream_id, [recorded_event])
 
       assert {:ok, [read_event]} = read_stream_forward(context, stream_id, 0, 1_000)
-      assert recorded_event == read_event
+      assert %RecordedEvent{recorded_event | stream_id: stream_id} == read_event
     end
 
     test "without causation_id", context do
@@ -56,7 +56,7 @@ defmodule EventStore.Storage.ReadEventsTest do
       :ok = append(context, stream_id, [recorded_event])
 
       assert {:ok, [read_event]} = read_stream_forward(context, stream_id, 0, 1_000)
-      assert recorded_event == read_event
+      assert %RecordedEvent{recorded_event | stream_id: stream_id} == read_event
     end
 
     test "with multiple events from origin limited by count", context do
