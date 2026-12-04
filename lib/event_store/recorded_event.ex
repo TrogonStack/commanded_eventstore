@@ -13,6 +13,9 @@ defmodule EventStore.RecordedEvent do
       number.
     - `event_id` - a globally unique UUID to identify the event.
     - `stream_uuid` - the original stream identity for the event.
+    - `stream_id` - the storage identity of the stream the event was recorded to.
+      A stream deleted and created again under the same `stream_uuid` has a new
+      `stream_id`.
     - `stream_version` - the original version of the stream for the event.
     - `correlation_id` - an optional string identifier used to correlate related
       messages.
@@ -33,6 +36,7 @@ defmodule EventStore.RecordedEvent do
           event_number: non_neg_integer(),
           event_id: uuid(),
           stream_uuid: String.t(),
+          stream_id: non_neg_integer() | nil,
           stream_version: non_neg_integer(),
           correlation_id: String.t() | nil,
           causation_id: String.t() | nil,
@@ -46,6 +50,7 @@ defmodule EventStore.RecordedEvent do
     :event_number,
     :event_id,
     :stream_uuid,
+    :stream_id,
     :stream_version,
     :correlation_id,
     :causation_id,

@@ -213,8 +213,12 @@ defmodule EventStore.Notifications.Publisher do
   # The notification's range taken from the two most recent reads, numbered as a read of its
   # stream would number them (by position for the `$all` stream, otherwise by stream version).
   defp recent_events(%Notification{} = notification, %State{} = state) do
-    %Notification{stream_uuid: stream_uuid, from_stream_version: from, to_stream_version: to} =
-      notification
+    %Notification{
+      stream_uuid: stream_uuid,
+      stream_id: stream_id,
+      from_stream_version: from,
+      to_stream_version: to
+    } = notification
 
     %State{recent_reads: {latest, previous}} = state
 
@@ -223,8 +227,16 @@ defmodule EventStore.Notifications.Publisher do
         do: & &1.event_number,
         else: & &1.stream_version
 
+    # A stream deleted and created again under the same UUID restarts at version 1, so the events
+    # of an earlier incarnation are told apart by the stream's id.
+    incarnation =
+      if stream_uuid == @all_stream,
+        do: fn _event -> true end,
+        else: &(&1.stream_id == stream_id)
+
     events =
       (Map.get(previous, stream_uuid, []) ++ Map.get(latest, stream_uuid, []))
+      |> Enum.filter(incarnation)
       |> Enum.filter(&(version.(&1) >= from and version.(&1) <= to))
       |> Enum.uniq_by(version)
       |> Enum.sort_by(version)

@@ -2,6 +2,7 @@ SELECT
   se.stream_version,
   e.event_id,
   s.stream_uuid,
+  s.stream_id,
   se.original_stream_version,
   e.event_type,
   e.correlation_id,
