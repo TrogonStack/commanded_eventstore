@@ -194,7 +194,7 @@ defmodule EventStore.Notifications.Publisher do
       to_stream_version: max(to, from + @read_ahead - 1)
     }
 
-    case read_events(notification, state) do
+    case read_ahead_events(notification, state) do
       {@all_stream, [_ | _] = events} ->
         %State{recent_reads: {latest, _previous}} = state
         %RecordedEvent{event_number: last} = List.last(events)
@@ -217,6 +217,22 @@ defmodule EventStore.Notifications.Publisher do
       _no_events_or_failed ->
         state
     end
+  end
+
+  # An event the read ahead cannot deserialize (e.g. of a type this node cannot load) fails the
+  # whole read, as any other failed read. Each notification then reads its own range, so the
+  # failure surfaces at the notification of the event itself, after the events before it have
+  # been broadcast, rather than costing subscribers those events.
+  defp read_ahead_events(%Notification{} = notification, %State{} = state) do
+    read_events(notification, state)
+  rescue
+    error ->
+      Logger.warning(
+        "EventStore notifications failed to read ahead due to: " <>
+          Exception.format(:error, error, __STACKTRACE__)
+      )
+
+      nil
   end
 
   # The notification's range taken from the two most recent reads, numbered as a read of its
