@@ -170,6 +170,52 @@ defmodule EventStore.Notifications.PublisherTest do
       assert [_] = await_last(stream_collector, [readable_stream])
     end
 
+    # The events which deserialized before the one which cannot be loaded are served from a
+    # single read ahead, rather than every notification repeating a read ahead which fails again.
+    test "several readable events followed by an event of an unknown type are served from one read ahead" do
+      readable_stream = UUID.uuid4()
+      unreadable_stream = UUID.uuid4()
+
+      stream_collector = start_collector(readable_stream)
+      publisher = Process.whereis(@publisher)
+
+      :ok = :sys.suspend(@publisher)
+
+      labels = Enum.map(1..5, &to_string/1)
+      Enum.each(labels, &append(readable_stream, [&1]))
+
+      :ok =
+        EventStore.append_to_stream(unreadable_stream, :any_version, [
+          %Elixir.EventStore.EventData{
+            event_type: "Elixir.EventStore.NoSuchEvent",
+            data: %{"event" => "unreadable"},
+            metadata: %{}
+          }
+        ])
+
+      :erlang.trace_pattern({Elixir.EventStore.Storage, :read_stream_forward, 5}, true, [:local])
+      :erlang.trace(publisher, true, [:call])
+
+      :ok = :sys.resume(@publisher)
+
+      Wait.until(fn -> assert labels(received_events(stream_collector)) == labels end)
+      Wait.until(fn -> assert Process.whereis(@publisher) != publisher end)
+
+      :erlang.trace_pattern({Elixir.EventStore.Storage, :read_stream_forward, 5}, false, [:local])
+
+      reads = drain_reads()
+      assert length(reads) <= 3
+    end
+
+    defp drain_reads(reads \\ []) do
+      receive do
+        {:trace, _publisher, :call, {Elixir.EventStore.Storage, :read_stream_forward, _args}} ->
+          drain_reads([:read | reads])
+      after
+        100 -> reads
+      end
+    end
+
     # The `$all` stream's numbering restarts when the event store is reset under a running
     # publisher, so events must not be served from reads made before the reset.
     test "appended after the event store is reset", %{conn: conn, config: config} do
