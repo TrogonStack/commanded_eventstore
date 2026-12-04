@@ -12,7 +12,7 @@ defmodule EventStore.Notifications.Listener do
   require Logger
 
   alias EventStore.Notifications
-  alias EventStore.Notifications.{Listener, Notification}
+  alias EventStore.Notifications.{Listener, Notification, StreamDeleted}
   alias EventStore.Subscriptions
 
   defstruct [
@@ -97,7 +97,14 @@ defmodule EventStore.Notifications.Listener do
         inspect(channel) <> " with payload: " <> inspect(payload)
     )
 
-    state = Notification.new(payload) |> enqueue(state)
+    %Listener{schema: schema} = state
+
+    state =
+      if channel == deleted_streams_channel(schema) do
+        StreamDeleted.new(payload) |> enqueue_first(state)
+      else
+        Notification.new(payload) |> enqueue(state)
+      end
 
     dispatch_events([], state)
   end
@@ -142,6 +149,11 @@ defmodule EventStore.Notifications.Listener do
           ref
       end
 
+    {_listening_or_eventually, _ref} =
+      Postgrex.Notifications.listen(listen_to, deleted_streams_channel(schema),
+        timeout: query_timeout
+      )
+
     monitor_ref = Process.monitor(listen_to)
 
     %Listener{state | ref: ref, monitor_ref: monitor_ref}
@@ -163,6 +175,17 @@ defmodule EventStore.Notifications.Listener do
         {:noreply, Enum.reverse(events), state}
     end
   end
+
+  # A stream's hard delete goes ahead of the notifications still queued, so the publisher stops
+  # publishing the stream's events it has already read before it publishes the notifications
+  # which cover them.
+  defp enqueue_first(%StreamDeleted{} = deleted, %Listener{} = state) do
+    %Listener{queue: queue} = state
+
+    %Listener{state | queue: :queue.in_r(deleted, queue)}
+  end
+
+  defp deleted_streams_channel(schema), do: schema <> ".deleted_streams"
 
   defp enqueue(%Notification{} = notification, %Listener{} = state) do
     %Listener{queue: queue} = state
