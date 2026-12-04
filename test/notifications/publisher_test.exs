@@ -4,7 +4,7 @@ defmodule EventStore.Notifications.PublisherTest do
   import EventStore.PublisherHelpers
 
   alias EventStore.{PubSub, UUID, Wait}
-  alias EventStore.Notifications.Publisher
+  alias EventStore.Notifications.{Listener, Publisher}
   alias EventStore.Storage.Initializer
   alias TestEventStore, as: EventStore
 
@@ -581,6 +581,46 @@ defmodule EventStore.Notifications.PublisherTest do
 
       assert stream_collector |> received_batches() |> Enum.map(&labels/1) ==
                [["d1", "d2"], ["n1", "n2"], ["last"]]
+    end
+
+    test "hard after the publisher read its events, before it published them" do
+      deleted = UUID.uuid4()
+      stream_uuid = UUID.uuid4()
+      sync = UUID.uuid4()
+      listener = Module.concat([@deleting_store, Listener])
+
+      all_collector = start_collector("$all", @deleting_store)
+      deleted_collector = start_collector(deleted, @deleting_store)
+      held = hold_broadcast_of("$all", "hold", @deleting_store)
+
+      :ok = :sys.suspend(@deleting_publisher)
+
+      append(stream_uuid, ["hold"])
+      append(deleted, ["d1"])
+      append(stream_uuid, ["last"])
+
+      :ok = :sys.resume(@deleting_publisher)
+
+      # The publisher has read the deleted stream's event and is broadcasting the first append
+      assert_receive {:holding, ^held, publisher}, 5_000
+
+      :ok = EventStore.delete_stream(deleted, :any_version, :hard, name: @deleting_store)
+
+      # Notifications arrive in the order they were sent, so once the listener has the append
+      # made after the delete, it has been told of the delete
+      append(sync, ["sync"])
+
+      Wait.until(5_000, fn ->
+        %{queue: queue} = :sys.get_state(listener).state
+        assert Enum.any?(:queue.to_list(queue), &match?(%{stream_uuid: ^sync}, &1))
+      end)
+
+      send(publisher, {:release, held})
+
+      await_last(all_collector, [sync], "sync")
+
+      assert deleted_collector |> received_events() |> labels() == []
+      assert all_collector |> received_events() |> labels() == ["hold", "last", "sync"]
     end
 
     test "hard before the publisher read its events" do
