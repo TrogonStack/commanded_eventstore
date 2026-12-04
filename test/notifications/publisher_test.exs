@@ -141,6 +141,35 @@ defmodule EventStore.Notifications.PublisherTest do
       assert event_numbers(stream_events) == [1, 2, 3, 4]
     end
 
+    # An event of a type this node cannot load fails the read ahead, which must not cost
+    # subscribers the readable event before it. The publisher still fails at the notification of
+    # the event it cannot load.
+    test "readable event followed by an event of an unknown type while the publisher is suspended" do
+      readable_stream = UUID.uuid4()
+      unreadable_stream = UUID.uuid4()
+
+      all_collector = start_collector("$all")
+      stream_collector = start_collector(readable_stream)
+
+      :ok = :sys.suspend(@publisher)
+
+      append(readable_stream, ["last"])
+
+      :ok =
+        EventStore.append_to_stream(unreadable_stream, :any_version, [
+          %Elixir.EventStore.EventData{
+            event_type: "Elixir.EventStore.NoSuchEvent",
+            data: %{"event" => "unreadable"},
+            metadata: %{}
+          }
+        ])
+
+      :ok = :sys.resume(@publisher)
+
+      assert [%{stream_uuid: ^readable_stream}] = await_last(all_collector, [readable_stream])
+      assert [_] = await_last(stream_collector, [readable_stream])
+    end
+
     # The `$all` stream's numbering restarts when the event store is reset under a running
     # publisher, so events must not be served from reads made before the reset.
     test "appended after the event store is reset", %{conn: conn, config: config} do
