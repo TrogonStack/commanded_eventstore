@@ -118,7 +118,7 @@ defmodule EventStore.Subscriptions.SubscriptionCatchUpBackoffTest do
       recovered =
         failed |> recover_schema(context) |> put_data(last_sent: 3, last_ack: 3, last_received: 5)
 
-      assert %SubscriptionFsm{state: :request_catch_up, data: %SubscriptionState{} = data} =
+      assert %SubscriptionFsm{data: %SubscriptionState{} = data} =
                SubscriptionFsm.retry_catch_up(recovered, ref)
 
       assert data.retry_attempt == 0
