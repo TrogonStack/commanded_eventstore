@@ -161,6 +161,38 @@ defmodule EventStore.PublisherHelpers do
     batches
   end
 
+  # Subscribe to the topic with a selector, which the publisher runs, that holds the publisher in
+  # the broadcast of the event with the label until it is sent `{:release, ref}`. Sends
+  # `{:holding, ref, publisher}` to the caller once the publisher is held.
+  def hold_broadcast_of(topic, label, event_store \\ TestEventStore) do
+    reply_to = self()
+    ref = make_ref()
+
+    selector = fn event ->
+      if label(event) == label do
+        send(reply_to, {:holding, ref, self()})
+
+        receive do
+          {:release, ^ref} -> :ok
+        end
+      end
+
+      true
+    end
+
+    spawn_link(fn ->
+      :ok = PubSub.subscribe(event_store, topic, selector: selector)
+
+      send(reply_to, {:subscribed, self()})
+
+      Process.sleep(:infinity)
+    end)
+
+    assert_receive {:subscribed, _pid}
+
+    ref
+  end
+
   def stop_collector(collector) do
     Process.unlink(collector)
     Process.exit(collector, :kill)

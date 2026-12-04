@@ -10,7 +10,12 @@ linked_events AS (
 events AS (
   DELETE FROM "<%= schema %>".events
   WHERE event_id IN (SELECT event_id FROM deleted_stream_events)
+),
+deleted_stream AS (
+  DELETE FROM "<%= schema %>".streams
+  WHERE stream_id = $1
+  RETURNING stream_id
 )
-DELETE FROM "<%= schema %>".streams
-WHERE stream_id = $1
-RETURNING stream_id;
+SELECT deleted_stream.stream_id
+FROM deleted_stream,
+  LATERAL (SELECT pg_notify('<%= schema %>.deleted_streams', deleted_stream.stream_id::text)) AS notified;

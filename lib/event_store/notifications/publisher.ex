@@ -26,6 +26,9 @@ defmodule EventStore.Notifications.Publisher do
     * When a `$all` notification does not start after the previous one ended, the event store has
       been reset while the publisher was running, and the recent reads are forgotten.
 
+    * When a stream is hard deleted, the listener is notified ahead of the notifications it still
+      holds, and the stream's events in the recent reads are no longer published.
+
   Each topic is still sent exactly one broadcast per notification, containing only the
   notification's range, in the order the notifications are received. A persistent subscription
   which has caught up from storage ignores a broadcast starting with an event it has already
@@ -37,7 +40,7 @@ defmodule EventStore.Notifications.Publisher do
   require Logger
 
   alias EventStore.{PubSub, RecordedEvent, Storage}
-  alias EventStore.Notifications.Notification
+  alias EventStore.Notifications.{Notification, StreamDeleted}
 
   @all_stream "$all"
   @read_ahead 1_000
@@ -96,11 +99,31 @@ defmodule EventStore.Notifications.Publisher do
   # Fetch events from storage and pass onwards to subscribers
   def handle_events(notifications, _from, state) do
     state =
-      Enum.reduce(notifications, state, fn notification, state ->
-        publish(notification, track_all_stream(notification, state))
+      Enum.reduce(notifications, state, fn
+        %StreamDeleted{} = deleted, state ->
+          forget_deleted(deleted, state)
+
+        %Notification{} = notification, state ->
+          publish(notification, track_all_stream(notification, state))
       end)
 
     {:noreply, [], state}
+  end
+
+  # The events of a hard deleted stream which have already been read are not published. They are
+  # kept in the recent reads as deleted, rather than removed, so the notifications covering them
+  # are served without reading again.
+  defp forget_deleted(%StreamDeleted{stream_id: stream_id}, %State{} = state) do
+    %State{recent_reads: {latest, previous}} = state
+
+    forget = fn index ->
+      Map.new(index, fn
+        {key, %RecordedEvent{stream_id: ^stream_id}} -> {key, :deleted}
+        entry -> entry
+      end)
+    end
+
+    %State{state | recent_reads: {forget.(latest), forget.(previous)}}
   end
 
   # `$all` notifications arrive in order, each starting after the previous one ended. One which
@@ -264,6 +287,7 @@ defmodule EventStore.Notifications.Publisher do
     events =
       Enum.reduce_while(from..to//1, [], fn version, events ->
         case lookup(latest, previous, cache_key(stream_uuid, stream_id, version)) do
+          {:ok, :deleted} -> {:cont, events}
           {:ok, event} -> {:cont, [event | events]}
           :error -> {:halt, :error}
         end
