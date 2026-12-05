@@ -23,7 +23,8 @@ defmodule EventStore.Subscriptions.Subscription do
     :subscription_name,
     :subscription,
     :retry_interval,
-    :retry_timer
+    :retry_timer,
+    catch_up_requested: false
   ]
 
   def start_link(opts) do
@@ -250,6 +251,7 @@ defmodule EventStore.Subscriptions.Subscription do
   @impl GenServer
   def handle_cast(:catch_up, %Subscription{} = state) do
     %Subscription{subscription: subscription} = state
+    state = %Subscription{state | catch_up_requested: false}
 
     state =
       subscription
@@ -377,6 +379,18 @@ defmodule EventStore.Subscriptions.Subscription do
     end
   end
 
+  # Request a catch-up unless one is already waiting in the mailbox. Otherwise
+  # every message handled while waiting to catch up (e.g. each published event
+  # or checkpoint) would queue another request, and so another read.
+  defp handle_subscription_state(
+         %Subscription{
+           subscription: %SubscriptionFsm{state: :request_catch_up},
+           catch_up_requested: true
+         } = state
+       ) do
+    state
+  end
+
   defp handle_subscription_state(
          %Subscription{subscription: %SubscriptionFsm{state: :request_catch_up}} = state
        ) do
@@ -384,7 +398,7 @@ defmodule EventStore.Subscriptions.Subscription do
 
     :ok = GenServer.cast(self(), :catch_up)
 
-    state
+    %Subscription{state | catch_up_requested: true}
   end
 
   defp handle_subscription_state(
