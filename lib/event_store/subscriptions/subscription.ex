@@ -248,16 +248,7 @@ defmodule EventStore.Subscriptions.Subscription do
     {:noreply, state}
   end
 
-  # A catch-up request which arrives after the subscription has caught up (e.g.
-  # by reading after an ack) is ignored.
   @impl GenServer
-  def handle_cast(
-        :catch_up,
-        %Subscription{subscription: %SubscriptionFsm{state: :subscribed}} = state
-      ) do
-    {:noreply, %Subscription{state | catch_up_requested: false}}
-  end
-
   def handle_cast(:catch_up, %Subscription{} = state) do
     %Subscription{subscription: subscription} = state
     state = %Subscription{state | catch_up_requested: false}
