@@ -1,9 +1,12 @@
 defmodule EventStore.Subscriptions.SubscriptionCatchUpTest do
   use EventStore.StorageCase
 
-  alias EventStore.{EventFactory, RecordedEvent, UUID}
+  alias EventStore.{EventFactory, RecordedEvent, UUID, Wait}
   alias EventStore.Subscriptions.Subscription
+  alias EventStore.Subscriptions.Supervisor, as: SubscriptionsSupervisor
   alias TestEventStore, as: EventStore
+
+  @listening_catch_up {SubscriptionsSupervisor, :catch_up, 1}
 
   describe "catch-up subscription" do
     test "should receive all existing events" do
@@ -308,9 +311,23 @@ defmodule EventStore.Subscriptions.SubscriptionCatchUpTest do
     :ok = Subscription.ack(subscription, event)
   end
 
+  # Once listening, the restarted listener asks every subscription to catch up. A subscription
+  # started before then would get that request in the middle of the test.
   defp restart_event_store_with_config(config) do
     stop_supervised!(TestEventStore)
-    start_supervised!({TestEventStore, config})
+
+    :erlang.trace_pattern(@listening_catch_up, true, [:call_count])
+
+    try do
+      start_supervised!({TestEventStore, config})
+
+      Wait.until(5_000, fn ->
+        assert {:call_count, count} = :erlang.trace_info(@listening_catch_up, :call_count)
+        assert count > 0
+      end)
+    after
+      :erlang.trace_pattern(@listening_catch_up, false, [:call_count])
+    end
 
     :ok
   end
