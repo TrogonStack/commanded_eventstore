@@ -23,7 +23,6 @@
       "type": "sentence-case"
     }
   ],
-  "signoff": "SHT Bot <61149376+sht-bot@users.noreply.github.com>",
   "packages": {
     ".": {
       "release-type": "elixir",
