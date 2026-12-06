@@ -25,7 +25,9 @@
   ],
   "packages": {
     ".": {
+      "initial-version": "1.4.9",
       "release-type": "elixir",
+      "bump-minor-pre-major": true,
       "draft": false,
       "draft-pull-request": false,
       "prerelease": false,
