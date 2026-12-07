@@ -65,7 +65,7 @@ defmodule EventStore.Mixfile do
     [
       main: "EventStore",
       canonical: "http://hexdocs.pm/eventstore",
-      source_ref: "v#{@version}",
+      source_ref: "eventstore@v#{@version}",
       extra_section: "GUIDES",
       extras: [
         "CHANGELOG.md",
