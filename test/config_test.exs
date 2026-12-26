@@ -3,11 +3,11 @@ defmodule EventStore.ConfigTest do
 
   alias EventStore.Config
 
-  test "rejects schema names that exceed the events channel limit" do
-    schema = String.duplicate("x", 57)
+  test "rejects schema names that exceed the deleted streams channel limit" do
+    schema = String.duplicate("x", 48)
 
     assert_raise ArgumentError,
-                 "schema name cannot exceed 56 bytes because the .events notification channel is limited to 63 bytes",
+                 "schema name cannot exceed 47 bytes because the .deleted_streams notification channel is limited to 63 bytes",
                  fn ->
                    Config.parse(schema: schema)
                  end
