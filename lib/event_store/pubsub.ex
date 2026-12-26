@@ -3,6 +3,12 @@ defmodule EventStore.PubSub do
   Pub/sub using Elixir's local `Registry` module.
   """
 
+  defmodule PreparedEvents do
+    @moduledoc false
+
+    defstruct [:source_versions, :deliveries]
+  end
+
   @doc """
   Return the child spec.
   """
@@ -64,6 +70,45 @@ defmodule EventStore.PubSub do
     end)
   end
 
+  @doc false
+  def prepare_events(event_store, topic, events) do
+    deliveries =
+      event_store
+      |> registry_name()
+      |> Registry.lookup(topic)
+      |> Enum.map(fn {pid, opts} ->
+        mapper = Keyword.get(opts, :mapper)
+
+        mapped =
+          events
+          |> filter(Keyword.get(opts, :selector))
+          |> Enum.map(fn event -> {event.event_number, map_event(event, mapper)} end)
+
+        {pid, mapped}
+      end)
+
+    %PreparedEvents{
+      source_versions: MapSet.new(events, & &1.event_number),
+      deliveries: deliveries
+    }
+  end
+
+  @doc false
+  def send_prepared_events(%PreparedEvents{} = prepared, surviving_versions) do
+    %PreparedEvents{source_versions: source_versions, deliveries: deliveries} = prepared
+
+    unless MapSet.disjoint?(source_versions, surviving_versions) do
+      for {pid, events} <- deliveries do
+        mapped =
+          for {version, event} <- events, MapSet.member?(surviving_versions, version), do: event
+
+        send(pid, {:events, mapped})
+      end
+    end
+
+    :ok
+  end
+
   defp notify_subscriber(_pid, {:events, []}, _), do: nil
 
   defp notify_subscriber(pid, {:events, events}, opts) do
@@ -81,6 +126,9 @@ defmodule EventStore.PubSub do
 
   defp filter(events, selector) when is_function(selector, 1), do: Enum.filter(events, selector)
   defp filter(events, _selector), do: events
+
+  defp map_event(event, mapper) when is_function(mapper, 1), do: mapper.(event)
+  defp map_event(event, _mapper), do: event
 
   defp map(events, mapper) when is_function(mapper, 1), do: Enum.map(events, mapper)
   defp map(events, _mapper), do: events

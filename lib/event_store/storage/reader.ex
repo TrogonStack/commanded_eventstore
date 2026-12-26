@@ -123,6 +123,20 @@ defmodule EventStore.Storage.Reader do
   defmodule Query do
     @moduledoc false
 
+    def lock_existing_versions(conn, stream_id, from, to, opts) do
+      {schema, opts} = Keyword.pop(opts, :schema)
+
+      with {:ok, rows} <-
+             do_query(
+               conn,
+               Statements.query_stream_event_versions_for_share(schema),
+               [stream_id, from, to],
+               opts
+             ) do
+        {:ok, MapSet.new(rows, fn [version] -> version end)}
+      end
+    end
+
     def read_events_forward(conn, stream_id, start_version, count, opts) do
       {schema, opts} = Keyword.pop(opts, :schema)
 

@@ -1,0 +1,4 @@
+SELECT stream_version
+FROM "<%= schema %>".stream_events
+WHERE stream_id = $1 AND stream_version BETWEEN $2 AND $3
+FOR SHARE;

@@ -42,6 +42,10 @@ defmodule EventStore.Storage do
     to: Reader,
     as: :read_backward
 
+  defdelegate lock_existing_stream_versions(conn, stream_id, from, to, opts),
+    to: Reader.Query,
+    as: :lock_existing_versions
+
   @doc """
   Get a `StreamInfo` struct for the stream identified by the `stream_uuid`.
   """

@@ -167,10 +167,56 @@ defmodule EventStore.Notifications.Publisher do
     %State{event_store: event_store} = state
 
     with {stream_uuid, events} <- read_events(notification, state) do
-      broadcast(event_store, stream_uuid, events)
+      prepared = PubSub.prepare_events(event_store, stream_uuid, events)
+      send_current(notification, prepared, state)
     end
 
     state
+  end
+
+  defp send_current(%Notification{} = notification, prepared, %State{} = state) do
+    %Notification{
+      stream_id: stream_id,
+      from_stream_version: from,
+      to_stream_version: to
+    } = notification
+
+    %State{conn: conn, schema: schema, query_timeout: query_timeout, checkout_opts: checkout_opts} =
+      state
+
+    opts = Keyword.merge(checkout_opts, schema: schema, timeout: query_timeout)
+
+    try do
+      case Postgrex.transaction(
+             conn,
+             fn transaction ->
+               case Storage.lock_existing_stream_versions(
+                      transaction,
+                      stream_id,
+                      from,
+                      to,
+                      opts
+                    ) do
+                 {:ok, versions} -> PubSub.send_prepared_events(prepared, versions)
+                 {:error, error} -> Postgrex.rollback(transaction, error)
+               end
+             end,
+             Keyword.delete(opts, :schema)
+           ) do
+        {:ok, :ok} ->
+          :ok
+
+        {:error, error} ->
+          Logger.error(
+            "EventStore notifications failed to validate events due to: " <> inspect(error)
+          )
+      end
+    catch
+      :exit, error ->
+        Logger.error(
+          "EventStore notifications failed to validate events due to: " <> inspect(error)
+        )
+    end
   end
 
   # Publish the notification's range from the recent reads, reading the `$all` stream ahead when
