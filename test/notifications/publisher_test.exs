@@ -666,6 +666,21 @@ defmodule EventStore.Notifications.PublisherTest do
       refute_receive {:events, _events}
     end
 
+    test "hard-delete-enabled store keeps selector and mapper behavior" do
+      stream_uuid = UUID.uuid4()
+
+      :ok =
+        EventStore.subscribe(stream_uuid,
+          name: @deleting_store,
+          selector: fn event -> rem(event.event_number, 2) == 0 end,
+          mapper: &label/1
+        )
+
+      append(stream_uuid, ["1", "2", "3", "4"])
+
+      assert_receive {:events, ["2", "4"]}, 5_000
+    end
+
     test "hard deleted events are not published before the delete notification arrives" do
       deleted = UUID.uuid4()
       stream_uuid = UUID.uuid4()
