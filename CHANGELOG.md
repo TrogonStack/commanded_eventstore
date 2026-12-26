@@ -2,6 +2,10 @@
 
 ## [1.5.0](https://github.com/TrogonStack/commanded_eventstore/compare/eventstore@v1.4.9...eventstore@v1.5.0) (2026-12-26)
 
+### Upgrade Notice
+
+EventStore v1.5.0 cannot start with a schema name of 48 to 56 bytes, even though v1.4.9 accepted those names. The required `<schema>.deleted_streams` notification channel limits schema names to 47 bytes. If your installation uses an affected schema, migrate it to a name of at most 47 bytes before upgrading.
+
 
 ### Features
 
