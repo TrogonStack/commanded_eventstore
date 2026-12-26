@@ -3,7 +3,7 @@ defmodule EventStore.Notifications.PublisherTest do
 
   import EventStore.PublisherHelpers
 
-  alias EventStore.{PubSub, UUID, Wait}
+  alias EventStore.{EventFactory, PubSub, UUID, Wait}
   alias EventStore.Notifications.{Listener, Publisher}
   alias EventStore.Storage.Initializer
   alias TestEventStore, as: EventStore
@@ -775,6 +775,70 @@ defmodule EventStore.Notifications.PublisherTest do
       assert source_collector |> received_events() |> labels() == []
       assert all_collector |> received_events() |> labels() == ["hold", "last"]
     end
+  end
+
+  test "long-schema hard delete on one store clears another store's cached events", %{
+    conn: conn,
+    config: config
+  } do
+    schema = "tenant_" <> String.duplicate("x", 43)
+    writer = :long_schema_writer
+    reader = :long_schema_reader
+
+    Postgrex.query!(conn, ~s(CREATE SCHEMA "#{schema}"), [])
+    on_exit(fn -> Postgrex.query!(conn, ~s(DROP SCHEMA "#{schema}" CASCADE), []) end)
+    Initializer.run!(conn, Keyword.put(config, :schema, schema))
+
+    start_supervised!({TestEventStore, name: writer, schema: schema, enable_hard_deletes: true})
+    start_supervised!({TestEventStore, name: reader, schema: schema})
+
+    reader_notifications = Module.concat([reader, Postgrex, Notifications])
+    assert {:ok, _ref} = Postgrex.Notifications.listen(reader_notifications, schema <> ".events")
+    deleted_channel = schema <> ".delete"
+
+    assert {:ok, deleted_ref} =
+             Postgrex.Notifications.listen(reader_notifications, deleted_channel)
+
+    reader_publisher = Module.concat([reader, Publisher])
+    reader_listener = Module.concat([reader, Listener])
+    deleted = UUID.uuid4()
+    other = UUID.uuid4()
+
+    all_collector = start_collector("$all", reader)
+    deleted_collector = start_collector(deleted, reader)
+    held = hold_broadcast_of("$all", "hold", reader)
+
+    :ok = :sys.suspend(reader_publisher)
+
+    append_named(writer, other, "hold")
+    append_named(writer, deleted, "d1")
+
+    :ok = :sys.resume(reader_publisher)
+    assert_receive {:holding, ^held, publisher}, 5_000
+
+    assert :ok = EventStore.delete_stream(deleted, :any_version, :hard, name: writer)
+    append_named(writer, other, "last")
+
+    Wait.until(5_000, fn ->
+      %{queue: queue} = :sys.get_state(reader_listener).state
+      assert Enum.any?(:queue.to_list(queue), &match?(%{stream_uuid: ^other}, &1))
+    end)
+
+    send(publisher, {:release, held})
+
+    await_last(all_collector, [other])
+    :sys.get_state(reader_publisher)
+
+    assert deleted_collector |> received_events() |> labels() == []
+    assert all_collector |> received_events() |> labels() == ["hold", "last"]
+    assert_receive {:notification, _connection_pid, ^deleted_ref, ^deleted_channel, _stream_id}
+  end
+
+  defp append_named(name, stream_uuid, label) do
+    event = %EventFactory.Event{event: label}
+    event_data = %{EventFactory.create_event(nil) | data: event}
+
+    :ok = EventStore.append_to_stream(stream_uuid, :any_version, [event_data], name: name)
   end
 
   defp hard_delete_before_publishing do
