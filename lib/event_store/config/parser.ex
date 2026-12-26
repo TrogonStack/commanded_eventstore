@@ -40,7 +40,8 @@ defmodule EventStore.Config.Parser do
     schema = Keyword.fetch!(config, :schema)
 
     if byte_size(schema) > 47 do
-      raise ArgumentError, "schema name cannot exceed 47 bytes"
+      raise ArgumentError,
+            "schema name cannot exceed 47 bytes because the .deleted_streams notification channel is limited to 63 bytes"
     end
 
     config

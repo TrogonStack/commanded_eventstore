@@ -357,7 +357,8 @@ defmodule EventStore.Streams.Stream do
     %StreamInfo{stream_id: stream_id} = stream
 
     if Keyword.fetch!(opts, :enable_hard_deletes) do
-      opts = query_opts(opts)
+      channel = Keyword.fetch!(opts, :deleted_stream_channel)
+      opts = opts |> query_opts() |> Keyword.put(:deleted_stream_channel, channel)
 
       transaction(
         conn,
