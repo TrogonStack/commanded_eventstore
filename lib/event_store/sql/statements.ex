@@ -16,6 +16,7 @@ defmodule EventStore.Sql.Statements do
         {:insert_link_events, [:schema, :number_of_events]},
         {:soft_delete_stream, [:schema]},
         {:hard_delete_stream, [:schema]},
+        {:hard_delete_stream_long_schema, [:schema]},
         {:insert_subscription, [:schema]},
         {:delete_subscription, [:schema]},
         {:try_advisory_lock, [:schema]},

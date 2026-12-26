@@ -357,13 +357,14 @@ defmodule EventStore.Streams.Stream do
     %StreamInfo{stream_id: stream_id} = stream
 
     if Keyword.fetch!(opts, :enable_hard_deletes) do
+      statement = Keyword.fetch!(opts, :hard_delete_statement)
       opts = query_opts(opts)
 
       transaction(
         conn,
         fn transaction ->
           with :ok <- set_enable_hard_deletes(transaction),
-               :ok <- Storage.hard_delete_stream(transaction, stream_id, opts) do
+               :ok <- Storage.hard_delete_stream(transaction, stream_id, statement, opts) do
             :ok
           else
             {:error, error} -> Postgrex.rollback(transaction, error)

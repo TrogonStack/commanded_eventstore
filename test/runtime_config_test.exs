@@ -97,5 +97,6 @@ defmodule EventStore.RuntimeConfigTest do
     )
     |> Keyword.put(:events_channel, schema <> ".events")
     |> Keyword.put(:deleted_stream_channel, schema <> ".deleted_streams")
+    |> Keyword.put(:hard_delete_statement, :hard_delete_stream)
   end
 end

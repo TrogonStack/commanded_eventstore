@@ -3,10 +3,10 @@ defmodule EventStore.ConfigTest do
 
   alias EventStore.Config
 
-  test "rejects schema names that exceed the deleted streams channel limit" do
-    schema = String.duplicate("x", 48)
+  test "rejects schema names that exceed the events channel limit" do
+    schema = String.duplicate("x", 57)
 
-    assert_raise ArgumentError, "schema name cannot exceed 47 bytes", fn ->
+    assert_raise ArgumentError, "schema name cannot exceed 56 bytes", fn ->
       Config.parse(schema: schema)
     end
   end
@@ -428,7 +428,8 @@ defmodule EventStore.ConfigTest do
     expected =
       Keyword.merge(expected,
         events_channel: schema <> ".events",
-        deleted_stream_channel: schema <> ".deleted_streams"
+        deleted_stream_channel: schema <> ".deleted_streams",
+        hard_delete_statement: :hard_delete_stream
       )
 
     assert Keyword.equal?(parsed, expected)
