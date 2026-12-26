@@ -3,6 +3,14 @@ defmodule EventStore.ConfigTest do
 
   alias EventStore.Config
 
+  test "rejects schema names longer than the events notification channel allows" do
+    schema = String.duplicate("x", 57)
+
+    assert_raise ArgumentError, "schema name cannot exceed 56 bytes", fn ->
+      Config.parse(schema: schema)
+    end
+  end
+
   test "parse keys" do
     config = [
       username: "postgres",
