@@ -113,6 +113,41 @@ defmodule EventStore.DynamicEventStoreTest do
       end
     end
 
+    test "hard deletes notify from schema names containing an apostrophe", %{
+      conn: conn,
+      config: config
+    } do
+      for {length, suffix} <- [{48, ".delete"}, {47, ".deleted_streams"}] do
+        schema = "tenant'" <> String.duplicate("x", length - 7)
+        name = String.to_atom("quoted_schema_#{length}")
+
+        Postgrex.query!(conn, ~s(CREATE SCHEMA "#{schema}"), [])
+        on_exit(fn -> Postgrex.query!(conn, ~s(DROP SCHEMA "#{schema}" CASCADE), []) end)
+        Initializer.run!(conn, Keyword.put(config, :schema, schema))
+
+        start_supervised!({TestEventStore, name: name, schema: schema, enable_hard_deletes: true})
+
+        channel = schema <> suffix
+        notifications = Module.concat([name, Postgrex, Notifications])
+        assert {:ok, ref} = Postgrex.Notifications.listen(notifications, channel)
+
+        stream_uuid = UUID.uuid4()
+
+        assert :ok =
+                 TestEventStore.append_to_stream(stream_uuid, 0, EventFactory.create_events(1),
+                   name: name
+                 )
+
+        assert {:ok, [_event]} = TestEventStore.read_stream_forward(stream_uuid, 0, 1, name: name)
+
+        assert :ok = TestEventStore.delete_stream(stream_uuid, :any_version, :hard, name: name)
+        assert_receive {:notification, _connection_pid, ^ref, ^channel, _stream_id}
+
+        assert {:error, :stream_not_found} =
+                 TestEventStore.read_stream_forward(stream_uuid, 0, 1, name: name)
+      end
+    end
+
     test "should support subscriptions to named event stores" do
       stream_uuid = UUID.uuid4()
 
