@@ -34,6 +34,7 @@ defmodule EventStore.Sql.Statements do
         {:query_stream_info, [:schema]},
         {:query_stream_events_backward, [:schema]},
         {:query_stream_events_forward, [:schema]},
+        {:query_stream_event_versions_for_share, [:schema]},
         {:query_streams, [:schema, :sort_by, :sort_dir]},
         {:query_subscription, [:schema]},
         {:query_subscription_exists, [:schema]}

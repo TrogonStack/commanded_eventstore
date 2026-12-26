@@ -642,6 +642,45 @@ defmodule EventStore.Notifications.PublisherTest do
       assert_ordered_by_event_number(all_events)
     end
 
+    test "hard delete during subscriber selection does not send the deleted event" do
+      deleted = UUID.uuid4()
+      ref = make_ref()
+      test_pid = self()
+
+      selector = fn _event ->
+        send(test_pid, {:selecting, ref, self()})
+
+        receive do
+          {:release, ^ref} -> true
+        end
+      end
+
+      :ok = EventStore.subscribe(deleted, name: @deleting_store, selector: selector)
+      append(deleted, ["d1"])
+
+      assert_receive {:selecting, ^ref, publisher}, 5_000
+      :ok = EventStore.delete_stream(deleted, :any_version, :hard, name: @deleting_store)
+      send(publisher, {:release, ref})
+
+      :sys.get_state(@deleting_publisher)
+      refute_receive {:events, _events}
+    end
+
+    test "hard-delete-enabled store keeps selector and mapper behavior" do
+      stream_uuid = UUID.uuid4()
+
+      :ok =
+        EventStore.subscribe(stream_uuid,
+          name: @deleting_store,
+          selector: fn event -> rem(event.event_number, 2) == 0 end,
+          mapper: &label/1
+        )
+
+      append(stream_uuid, ["1", "2", "3", "4"])
+
+      assert_receive {:events, ["2", "4"]}, 5_000
+    end
+
     test "hard deleted events are not published before the delete notification arrives" do
       deleted = UUID.uuid4()
       stream_uuid = UUID.uuid4()
