@@ -314,11 +314,23 @@ defmodule EventStore.Notifications.Publisher do
     with :error <- Map.fetch(latest, key), do: Map.fetch(previous, key)
   end
 
-  defp read_events(%Notification{stream_uuid: stream_uuid} = notification, %State{} = state) do
+  defp read_events(
+         %Notification{
+           stream_uuid: stream_uuid,
+           from_stream_version: from,
+           to_stream_version: to
+         } = notification,
+         %State{} = state
+       ) do
     with {:ok, recorded_events} <- read_recorded_events(notification, state) do
       %State{serializer: serializer} = state
 
-      {stream_uuid, deserialize_recorded_events(recorded_events, serializer)}
+      events =
+        recorded_events
+        |> Enum.filter(&(&1.event_number >= from and &1.event_number <= to))
+        |> deserialize_recorded_events(serializer)
+
+      {stream_uuid, events}
     end
   end
 
