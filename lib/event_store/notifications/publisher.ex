@@ -26,8 +26,8 @@ defmodule EventStore.Notifications.Publisher do
     * When a `$all` notification does not start after the previous one ended, the event store has
       been reset while the publisher was running, and the recent reads are forgotten.
 
-    * When a stream is hard deleted, the listener is notified ahead of the notifications it still
-      holds, and the stream's events in the recent reads are no longer published.
+    * Stores which allow hard deletes read each notification from storage when publishing it, so
+      events removed after a read ahead cannot be published from that read.
 
   Each topic is still sent exactly one broadcast per notification, containing only the
   notification's range, in the order the notifications are received. A persistent subscription
@@ -57,6 +57,7 @@ defmodule EventStore.Notifications.Publisher do
       # The end of the most recent `$all` notification
       :last_all_notified,
       checkout_opts: [],
+      enable_hard_deletes: false,
       correlation_id_type: "uuid",
       causation_id_type: "uuid",
       # Events from the two most recent `$all` stream reads, indexed by `$all` position and by
@@ -72,6 +73,7 @@ defmodule EventStore.Notifications.Publisher do
         schema: Keyword.fetch!(opts, :schema),
         serializer: Keyword.fetch!(opts, :serializer),
         subscribe_to: Keyword.fetch!(opts, :subscribe_to),
+        enable_hard_deletes: Keyword.get(opts, :enable_hard_deletes, false),
         checkout_opts: Keyword.get(opts, :checkout_opts, []),
         correlation_id_type: Keyword.get(opts, :correlation_id_type, "uuid"),
         causation_id_type: Keyword.get(opts, :causation_id_type, "uuid")
@@ -151,10 +153,24 @@ defmodule EventStore.Notifications.Publisher do
     %State{event_store: event_store} = state
 
     if stream_uuid == @all_stream or PubSub.subscribed?(event_store, stream_uuid) do
-      publish_notification(notification, state)
+      if state.enable_hard_deletes do
+        publish_current(notification, state)
+      else
+        publish_notification(notification, state)
+      end
     else
       state
     end
+  end
+
+  defp publish_current(%Notification{} = notification, %State{} = state) do
+    %State{event_store: event_store} = state
+
+    with {stream_uuid, events} <- read_events(notification, state) do
+      broadcast(event_store, stream_uuid, events)
+    end
+
+    state
   end
 
   # Publish the notification's range from the recent reads, reading the `$all` stream ahead when
@@ -314,11 +330,23 @@ defmodule EventStore.Notifications.Publisher do
     with :error <- Map.fetch(latest, key), do: Map.fetch(previous, key)
   end
 
-  defp read_events(%Notification{stream_uuid: stream_uuid} = notification, %State{} = state) do
+  defp read_events(
+         %Notification{
+           stream_uuid: stream_uuid,
+           from_stream_version: from,
+           to_stream_version: to
+         } = notification,
+         %State{} = state
+       ) do
     with {:ok, recorded_events} <- read_recorded_events(notification, state) do
       %State{serializer: serializer} = state
 
-      {stream_uuid, deserialize_recorded_events(recorded_events, serializer)}
+      events =
+        recorded_events
+        |> Enum.filter(&(&1.event_number >= from and &1.event_number <= to))
+        |> deserialize_recorded_events(serializer)
+
+      {stream_uuid, events}
     end
   end
 
