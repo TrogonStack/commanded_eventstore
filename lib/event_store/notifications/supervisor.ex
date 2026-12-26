@@ -66,6 +66,7 @@ defmodule EventStore.Notifications.Supervisor do
          event_store: event_store,
          schema: schema,
          serializer: serializer,
+         enable_hard_deletes: Keyword.get(config, :enable_hard_deletes, false),
          correlation_id_type: correlation_id_type,
          causation_id_type: causation_id_type,
          subscribe_to: listener_name,
