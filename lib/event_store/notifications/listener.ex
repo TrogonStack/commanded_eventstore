@@ -185,7 +185,7 @@ defmodule EventStore.Notifications.Listener do
     %Listener{state | queue: :queue.in_r(deleted, queue)}
   end
 
-  defp deleted_streams_channel(schema), do: schema <> ".deleted_streams"
+  defp deleted_streams_channel(schema), do: schema <> ".delete"
 
   defp enqueue(%Notification{} = notification, %Listener{} = state) do
     %Listener{queue: queue} = state
