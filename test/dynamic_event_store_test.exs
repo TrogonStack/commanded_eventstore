@@ -50,40 +50,38 @@ defmodule EventStore.DynamicEventStoreTest do
                {:error, :stream_not_found}
     end
 
-    test "supports hard deletes with schema names up to 56 bytes", %{conn: conn, config: config} do
-      for length <- [48, 50, 56] do
-        schema = "tenant_" <> String.duplicate("x", length - 7)
-        name = String.to_atom("long_schema_#{length}")
+    test "supports hard deletes at the 47-byte schema limit", %{conn: conn, config: config} do
+      schema = "tenant_" <> String.duplicate("x", 40)
+      name = :long_schema_47
 
-        Postgrex.query!(conn, ~s(CREATE SCHEMA "#{schema}"), [])
+      Postgrex.query!(conn, ~s(CREATE SCHEMA "#{schema}"), [])
 
-        on_exit(fn -> Postgrex.query!(conn, ~s(DROP SCHEMA "#{schema}" CASCADE), []) end)
+      on_exit(fn -> Postgrex.query!(conn, ~s(DROP SCHEMA "#{schema}" CASCADE), []) end)
 
-        Initializer.run!(conn, Keyword.put(config, :schema, schema))
+      Initializer.run!(conn, Keyword.put(config, :schema, schema))
 
-        start_supervised!({TestEventStore, name: name, schema: schema, enable_hard_deletes: true})
+      start_supervised!({TestEventStore, name: name, schema: schema, enable_hard_deletes: true})
 
-        channel = schema <> ".delete"
-        notifications = Module.concat([name, Postgrex, Notifications])
-        assert {:ok, ref} = Postgrex.Notifications.listen(notifications, channel)
+      channel = schema <> ".deleted_streams"
+      notifications = Module.concat([name, Postgrex, Notifications])
+      assert {:ok, ref} = Postgrex.Notifications.listen(notifications, channel)
 
-        stream_uuid = UUID.uuid4()
-        events = EventFactory.create_events(2)
+      stream_uuid = UUID.uuid4()
+      events = EventFactory.create_events(2)
 
-        :ok = PubSub.subscribe(name, stream_uuid)
-        assert :ok = TestEventStore.append_to_stream(stream_uuid, 0, events, name: name)
-        assert_receive {:events, received_events}
-        assert length(received_events) == 2
+      :ok = PubSub.subscribe(name, stream_uuid)
+      assert :ok = TestEventStore.append_to_stream(stream_uuid, 0, events, name: name)
+      assert_receive {:events, received_events}
+      assert length(received_events) == 2
 
-        assert {:ok, [_first, _second]} =
-                 TestEventStore.read_stream_forward(stream_uuid, 0, 1_000, name: name)
+      assert {:ok, [_first, _second]} =
+               TestEventStore.read_stream_forward(stream_uuid, 0, 1_000, name: name)
 
-        assert :ok = TestEventStore.delete_stream(stream_uuid, :any_version, :hard, name: name)
-        assert_receive {:notification, _connection_pid, ^ref, ^channel, _stream_id}
+      assert :ok = TestEventStore.delete_stream(stream_uuid, :any_version, :hard, name: name)
+      assert_receive {:notification, _connection_pid, ^ref, ^channel, _stream_id}
 
-        assert {:error, :stream_not_found} =
-                 TestEventStore.read_stream_forward(stream_uuid, 0, 1_000, name: name)
-      end
+      assert {:error, :stream_not_found} =
+               TestEventStore.read_stream_forward(stream_uuid, 0, 1_000, name: name)
     end
 
     test "should support subscriptions to named event stores" do

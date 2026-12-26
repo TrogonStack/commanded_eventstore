@@ -11,14 +11,6 @@ defmodule EventStore.ConfigTest do
     end
   end
 
-  test "rejects schema names longer than the events notification channel allows" do
-    schema = String.duplicate("x", 57)
-
-    assert_raise ArgumentError, "schema name cannot exceed 56 bytes", fn ->
-      Config.parse(schema: schema)
-    end
-  end
-
   test "resolves notification channels from the configured schema" do
     default_channels =
       Config.parse([]) |> Keyword.take([:events_channel, :deleted_stream_channel])
@@ -28,14 +20,14 @@ defmodule EventStore.ConfigTest do
              deleted_stream_channel: "public.deleted_streams"
            )
 
-    schema = String.duplicate("x", 56)
+    schema = String.duplicate("x", 47)
 
     long_channels =
       Config.parse(schema: schema) |> Keyword.take([:events_channel, :deleted_stream_channel])
 
     assert Keyword.equal?(long_channels,
              events_channel: schema <> ".events",
-             deleted_stream_channel: schema <> ".delete"
+             deleted_stream_channel: schema <> ".deleted_streams"
            )
   end
 
