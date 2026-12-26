@@ -25,6 +25,7 @@ defmodule EventStore.Subscriptions.SubscriptionFsm do
         selector: opts[:selector],
         partition_by: opts[:partition_by],
         buffer_size: opts[:buffer_size] || 1,
+        buffer_flush_after: opts[:buffer_flush_after] || 0,
         checkpoint_after: opts[:checkpoint_after] || 0,
         checkpoint_threshold: opts[:checkpoint_threshold] || 1,
         retry_interval: Keyword.fetch!(opts, :retry_interval),
@@ -225,6 +226,7 @@ defmodule EventStore.Subscriptions.SubscriptionFsm do
         %__MODULE__{fsm | state: :request_catch_up, data: data}
       else
         # Pending events remain, wait until subscriber ack's.
+        data = restart_timers_for_pending_partitions(data)
         %__MODULE__{fsm | state: :max_capacity, data: data}
       end
     else
@@ -340,6 +342,35 @@ defmodule EventStore.Subscriptions.SubscriptionFsm do
   # Ignore notify events unless subscribed
   def notify_events(%__MODULE__{data: %SubscriptionState{} = data} = fsm, events) do
     %__MODULE__{fsm | data: track_last_received(data, events)}
+  end
+
+  def flush_buffer(
+        %__MODULE__{data: %SubscriptionState{buffer_timers: buffer_timers}} = fsm,
+        partition_key,
+        timer_ref
+      )
+      when is_reference(timer_ref) do
+    case Map.fetch(buffer_timers, partition_key) do
+      {:ok, ^timer_ref} -> flush_current_buffer(fsm, partition_key)
+      _ -> fsm
+    end
+  end
+
+  defp flush_current_buffer(
+         %__MODULE__{state: state, data: %SubscriptionState{} = data} = fsm,
+         partition_key
+       )
+       when state in [:subscribed, :max_capacity] do
+    data =
+      data
+      |> clear_partition_timer(partition_key)
+      |> flush_partition_on_timeout(partition_key)
+
+    %__MODULE__{fsm | data: data}
+  end
+
+  defp flush_current_buffer(%__MODULE__{data: %SubscriptionState{} = data} = fsm, partition_key) do
+    %__MODULE__{fsm | data: clear_partition_timer(data, partition_key)}
   end
 
   def connect_subscriber(
@@ -641,13 +672,20 @@ defmodule EventStore.Subscriptions.SubscriptionFsm do
     %SubscriptionState{partitions: partitions, queue_size: queue_size} = data
 
     partition_key = partition_key(data, event)
+    is_new_partition = not Map.has_key?(partitions, partition_key)
 
     partitions =
       partitions
       |> Map.put_new(partition_key, :queue.new())
       |> Map.update!(partition_key, fn pending_events -> enqueue.(event, pending_events) end)
 
-    %SubscriptionState{data | partitions: partitions, queue_size: queue_size + 1}
+    data = %SubscriptionState{data | partitions: partitions, queue_size: queue_size + 1}
+
+    if is_new_partition do
+      maybe_start_partition_timer(data, partition_key)
+    else
+      data
+    end
   end
 
   def partition_key(%SubscriptionState{partition_by: nil}, %RecordedEvent{}), do: nil
@@ -694,20 +732,24 @@ defmodule EventStore.Subscriptions.SubscriptionFsm do
 
       subscriber = Subscriber.track_in_flight(subscriber, event, partition_key)
 
-      partitions =
+      {partitions, partition_emptied} =
         case :queue.is_empty(pending_events) do
-          true -> Map.delete(partitions, partition_key)
-          false -> Map.put(partitions, partition_key, pending_events)
+          true -> {Map.delete(partitions, partition_key), true}
+          false -> {Map.put(partitions, partition_key, pending_events), false}
         end
 
-      %SubscriptionState{
-        data
-        | partitions: partitions,
-          subscribers: Map.put(subscribers, subscriber_pid, subscriber),
-          queue_size: max(queue_size - 1, 0)
-      }
-      |> track_sent(event_number)
-      |> notify_partition_subscriber(partition_key, [{subscriber_pid, event} | events_to_send])
+      data =
+        %SubscriptionState{
+          data
+          | partitions: partitions,
+            subscribers: Map.put(subscribers, subscriber_pid, subscriber),
+            queue_size: max(queue_size - 1, 0)
+        }
+        |> track_sent(event_number)
+
+      data = if partition_emptied, do: cancel_partition_timer(data, partition_key), else: data
+
+      notify_partition_subscriber(data, partition_key, [{subscriber_pid, event} | events_to_send])
     else
       _ ->
         # No further queued event or available subscriber, send ready events to
@@ -961,6 +1003,67 @@ defmodule EventStore.Subscriptions.SubscriptionFsm do
 
   defp over_capacity?(%SubscriptionState{queue_size: queue_size, max_size: max_size}),
     do: queue_size >= max_size
+
+  defp maybe_start_partition_timer(
+         %SubscriptionState{buffer_flush_after: 0} = data,
+         _partition_key
+       ),
+       do: data
+
+  defp maybe_start_partition_timer(%SubscriptionState{} = data, partition_key) do
+    %SubscriptionState{buffer_flush_after: buffer_flush_after, buffer_timers: buffer_timers} =
+      data
+
+    if Map.has_key?(buffer_timers, partition_key) do
+      data
+    else
+      timer_ref = :erlang.start_timer(buffer_flush_after, self(), {:flush_buffer, partition_key})
+      %SubscriptionState{data | buffer_timers: Map.put(buffer_timers, partition_key, timer_ref)}
+    end
+  end
+
+  defp cancel_partition_timer(%SubscriptionState{} = data, partition_key) do
+    %SubscriptionState{buffer_timers: buffer_timers} = data
+
+    case Map.get(buffer_timers, partition_key) do
+      nil ->
+        data
+
+      timer_ref ->
+        Process.cancel_timer(timer_ref)
+        %SubscriptionState{data | buffer_timers: Map.delete(buffer_timers, partition_key)}
+    end
+  end
+
+  defp clear_partition_timer(%SubscriptionState{} = data, partition_key) do
+    %SubscriptionState{buffer_timers: buffer_timers} = data
+    %SubscriptionState{data | buffer_timers: Map.delete(buffer_timers, partition_key)}
+  end
+
+  defp restart_timers_for_pending_partitions(%SubscriptionState{} = data) do
+    %SubscriptionState{partitions: partitions} = data
+
+    Enum.reduce(partitions, data, fn {partition_key, _pending_events}, acc ->
+      maybe_start_partition_timer(acc, partition_key)
+    end)
+  end
+
+  defp flush_partition_on_timeout(%SubscriptionState{} = data, partition_key) do
+    %SubscriptionState{partitions: partitions} = data
+
+    case Map.get(partitions, partition_key) do
+      nil ->
+        data
+
+      _pending_events ->
+        data = notify_partition_subscriber(data, partition_key)
+
+        case Map.get(data.partitions, partition_key) do
+          nil -> data
+          _remaining_events -> maybe_start_partition_timer(data, partition_key)
+        end
+    end
+  end
 
   defp query_opts(%SubscriptionState{} = data, opts \\ []) do
     %SubscriptionState{checkout_opts: checkout_opts, query_timeout: query_timeout, schema: schema} =
