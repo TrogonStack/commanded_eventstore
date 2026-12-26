@@ -33,6 +33,17 @@ defmodule EventStore.Config.Parser do
         Keyword.put(config, key, get_config_value(value))
     end)
     |> Keyword.put(:pool, EventStore.Config.get_pool())
+    |> validate_schema()
+  end
+
+  defp validate_schema(config) do
+    schema = Keyword.fetch!(config, :schema)
+
+    if byte_size(schema) > 56 do
+      raise ArgumentError, "schema name cannot exceed 56 bytes"
+    end
+
+    config
   end
 
   # Converts a database url into a Keyword list
