@@ -185,6 +185,10 @@ defmodule EventStore.Notifications.Listener do
     %Listener{state | queue: :queue.in_r(deleted, queue)}
   end
 
+  # Keep the channel shared with older nodes when it fits PostgreSQL's 63-byte limit.
+  defp deleted_streams_channel(schema) when byte_size(schema) <= 47,
+    do: schema <> ".deleted_streams"
+
   defp deleted_streams_channel(schema), do: schema <> ".delete"
 
   defp enqueue(%Notification{} = notification, %Listener{} = state) do
