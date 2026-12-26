@@ -641,6 +641,101 @@ defmodule EventStore.Notifications.PublisherTest do
       assert labels(all_events) == ["1", "2", "3", "last"]
       assert_ordered_by_event_number(all_events)
     end
+
+    test "hard deleted events are not published before the delete notification arrives" do
+      deleted = UUID.uuid4()
+      stream_uuid = UUID.uuid4()
+      listener = Module.concat([@deleting_store, Listener])
+      notifications_connection = Module.concat([@deleting_store, Postgrex, Notifications])
+
+      all_collector = start_collector("$all", @deleting_store)
+      deleted_collector = start_collector(deleted, @deleting_store)
+      held = hold_broadcast_of("$all", "hold", @deleting_store)
+
+      :ok = :sys.suspend(@deleting_publisher)
+      append(stream_uuid, ["hold"])
+      append(deleted, ["d1"])
+      append(stream_uuid, ["last"])
+      :ok = :sys.resume(@deleting_publisher)
+
+      assert_receive {:holding, ^held, publisher}, 5_000
+
+      Wait.until(5_000, fn ->
+        %{queue: queue} = :sys.get_state(listener).state
+        assert Enum.any?(:queue.to_list(queue), &match?(%{stream_uuid: ^deleted}, &1))
+      end)
+
+      :ok = :sys.suspend(notifications_connection)
+
+      try do
+        :ok = EventStore.delete_stream(deleted, :any_version, :hard, name: @deleting_store)
+        send(publisher, {:release, held})
+
+        await_last(all_collector, [stream_uuid])
+        :sys.get_state(@deleting_publisher)
+
+        assert deleted_collector |> received_events() |> labels() == []
+        assert all_collector |> received_events() |> labels() == ["hold", "last"]
+      after
+        :ok = :sys.resume(notifications_connection)
+      end
+    end
+
+    test "hard delete without a delete notification does not publish stale events", %{conn: conn} do
+      deleted = UUID.uuid4()
+      stream_uuid = UUID.uuid4()
+
+      all_collector = start_collector("$all", @deleting_store)
+      deleted_collector = start_collector(deleted, @deleting_store)
+      held = hold_broadcast_of("$all", "hold", @deleting_store)
+
+      :ok = :sys.suspend(@deleting_publisher)
+      append(stream_uuid, ["hold"])
+      append(deleted, ["d1"])
+      append(stream_uuid, ["last"])
+      :ok = :sys.resume(@deleting_publisher)
+
+      assert_receive {:holding, ^held, publisher}, 5_000
+
+      {:ok, %{stream_id: stream_id}} = EventStore.stream_info(deleted, name: @deleting_store)
+      hard_delete_without_notification(conn, stream_id)
+      send(publisher, {:release, held})
+
+      await_last(all_collector, [stream_uuid])
+      :sys.get_state(@deleting_publisher)
+
+      assert deleted_collector |> received_events() |> labels() == []
+      assert all_collector |> received_events() |> labels() == ["hold", "last"]
+    end
+
+    test "hard deleting linked events does not publish cached events from their source" do
+      source = UUID.uuid4()
+      target = UUID.uuid4()
+      other = UUID.uuid4()
+
+      all_collector = start_collector("$all", @deleting_store)
+      source_collector = start_collector(source, @deleting_store)
+      held = hold_broadcast_of("$all", "hold", @deleting_store)
+
+      :ok = :sys.suspend(@deleting_publisher)
+      append(other, ["hold"])
+      append(source, ["s1"])
+      {:ok, source_events} = EventStore.read_stream_forward(source, 0, 1, name: @deleting_store)
+      :ok = EventStore.link_to_stream(target, 0, source_events, name: @deleting_store)
+      append(other, ["last"])
+      :ok = :sys.resume(@deleting_publisher)
+
+      assert_receive {:holding, ^held, publisher}, 5_000
+
+      :ok = EventStore.delete_stream(target, :any_version, :hard, name: @deleting_store)
+      send(publisher, {:release, held})
+
+      await_last(all_collector, [other])
+      :sys.get_state(@deleting_publisher)
+
+      assert source_collector |> received_events() |> labels() == []
+      assert all_collector |> received_events() |> labels() == ["hold", "last"]
+    end
   end
 
   defp hard_delete_before_publishing do
@@ -672,6 +767,32 @@ defmodule EventStore.Notifications.PublisherTest do
       deleted_collector: deleted_collector,
       stream_collector: stream_collector
     }
+  end
+
+  defp hard_delete_without_notification(conn, stream_id) do
+    query = """
+    WITH deleted_stream_events AS (
+      DELETE FROM public.stream_events WHERE stream_id = $1 RETURNING event_id
+    ), linked_events AS (
+      DELETE FROM public.stream_events
+      WHERE event_id IN (SELECT event_id FROM deleted_stream_events)
+    ), events AS (
+      DELETE FROM public.events
+      WHERE event_id IN (SELECT event_id FROM deleted_stream_events)
+    )
+    DELETE FROM public.streams WHERE stream_id = $1
+    """
+
+    assert {:ok, %Postgrex.Result{num_rows: 1}} =
+             Postgrex.transaction(conn, fn transaction ->
+               Postgrex.query!(
+                 transaction,
+                 "SET LOCAL eventstore.enable_hard_deletes TO 'on'",
+                 []
+               )
+
+               Postgrex.query!(transaction, query, [stream_id])
+             end)
   end
 
   describe "with two event stores" do
