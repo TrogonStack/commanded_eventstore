@@ -554,6 +554,7 @@ defmodule EventStore.Notifications.PublisherTest do
         assert stream_collector |> received_batches() |> Enum.map(&labels/1) ==
                  [["1"], ["2", "3"], ["last"]]
 
+        await_last(all_collector, [stream_uuid])
         all_events = received_events(all_collector)
 
         assert labels(all_events) == ["d1", "d2", "1", "2", "3", "last"]
