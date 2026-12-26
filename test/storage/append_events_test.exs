@@ -1,7 +1,7 @@
 defmodule EventStore.Storage.AppendEventsTest do
   use EventStore.StorageCase
 
-  alias EventStore.{EventFactory, RecordedEvent, UUID}
+  alias EventStore.{EventFactory, RecordedEvent, TcpProxy, UUID}
   alias EventStore.Storage.{Appender, CreateStream}
 
   test "append single event to new stream", context do
@@ -222,15 +222,35 @@ defmodule EventStore.Storage.AppendEventsTest do
              Appender.append(conn, 1, recorded_events, schema: "doesnotexist")
   end
 
-  test "append single event with a db connection error", %{conn: conn, schema: schema} do
-    recorded_events = EventFactory.create_recorded_events(100, UUID.uuid4())
+  test "append single event with a db connection error", context do
+    %{postgrex_config: postgrex_config, schema: schema} = context
+    {:ok, stream_uuid, stream_id} = create_stream(context)
+    recorded_events = EventFactory.create_recorded_events(1, stream_uuid)
 
-    # A zero timeout can surface either as a DBConnection timeout or as a PostgreSQL
-    # query cancellation, depending on the driver/runtime timing.
-    assert {:error, error} =
-             Appender.append(conn, 1, recorded_events, schema: schema, timeout: 0)
+    proxy =
+      start_supervised!(
+        {TcpProxy,
+         {Keyword.fetch!(postgrex_config, :hostname), Keyword.fetch!(postgrex_config, :port)}}
+      )
 
-    assert match?(%DBConnection.ConnectionError{}, error) or error == :query_canceled
+    proxied_conn =
+      start_supervised!(
+        {Postgrex, Keyword.put(postgrex_config, :port, TcpProxy.port(proxy))},
+        id: :append_error_connection
+      )
+
+    Postgrex.query!(proxied_conn, "SELECT 1", [])
+    :ok = TcpProxy.sever(proxy)
+
+    try do
+      assert {:error, %DBConnection.ConnectionError{}} =
+               Appender.append(proxied_conn, stream_id, recorded_events,
+                 schema: schema,
+                 timeout: 1_000
+               )
+    after
+      :ok = TcpProxy.forward(proxy)
+    end
   end
 
   defp create_stream(context) do
