@@ -79,6 +79,8 @@ defmodule EventStore.RuntimeConfigTest do
   end
 
   defp with_defaults(config) do
+    schema = Keyword.fetch!(config, :schema)
+
     Keyword.merge(
       [
         column_data_type: "bytea",
@@ -93,5 +95,7 @@ defmodule EventStore.RuntimeConfigTest do
       ],
       config
     )
+    |> Keyword.put(:events_channel, schema <> ".events")
+    |> Keyword.put(:deleted_stream_channel, schema <> ".deleted_streams")
   end
 end
