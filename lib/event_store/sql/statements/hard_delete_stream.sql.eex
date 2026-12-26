@@ -18,4 +18,4 @@ deleted_stream AS (
 )
 SELECT deleted_stream.stream_id
 FROM deleted_stream,
-  LATERAL (SELECT pg_notify('<%= schema %>.<%= if byte_size(schema) <= 47, do: "deleted_streams", else: "delete" %>', deleted_stream.stream_id::text)) AS notified;
+  LATERAL (SELECT pg_notify($2, deleted_stream.stream_id::text)) AS notified;

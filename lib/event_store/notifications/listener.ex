@@ -12,7 +12,7 @@ defmodule EventStore.Notifications.Listener do
   require Logger
 
   alias EventStore.Notifications
-  alias EventStore.Notifications.{Listener, Notification, StreamDeleted}
+  alias EventStore.Notifications.{Channel, Listener, Notification, StreamDeleted}
   alias EventStore.Subscriptions
 
   defstruct [
@@ -100,7 +100,7 @@ defmodule EventStore.Notifications.Listener do
     %Listener{schema: schema} = state
 
     state =
-      if channel == deleted_streams_channel(schema) do
+      if channel == Channel.deleted_stream(schema) do
         StreamDeleted.new(payload) |> enqueue_first(state)
       else
         Notification.new(payload) |> enqueue(state)
@@ -150,7 +150,7 @@ defmodule EventStore.Notifications.Listener do
       end
 
     {_listening_or_eventually, _ref} =
-      Postgrex.Notifications.listen(listen_to, deleted_streams_channel(schema),
+      Postgrex.Notifications.listen(listen_to, Channel.deleted_stream(schema),
         timeout: query_timeout
       )
 
@@ -184,12 +184,6 @@ defmodule EventStore.Notifications.Listener do
 
     %Listener{state | queue: :queue.in_r(deleted, queue)}
   end
-
-  # Keep the channel shared with older nodes when it fits PostgreSQL's 63-byte limit.
-  defp deleted_streams_channel(schema) when byte_size(schema) <= 47,
-    do: schema <> ".deleted_streams"
-
-  defp deleted_streams_channel(schema), do: schema <> ".delete"
 
   defp enqueue(%Notification{} = notification, %Listener{} = state) do
     %Listener{queue: queue} = state
