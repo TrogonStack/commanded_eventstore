@@ -3,6 +3,34 @@ defmodule EventStore.ConfigTest do
 
   alias EventStore.Config
 
+  test "rejects schema names that exceed the deleted streams channel limit" do
+    schema = String.duplicate("x", 48)
+
+    assert_raise ArgumentError, "schema name cannot exceed 47 bytes", fn ->
+      Config.parse(schema: schema)
+    end
+  end
+
+  test "resolves notification channels from the configured schema" do
+    default_channels =
+      Config.parse([]) |> Keyword.take([:events_channel, :deleted_stream_channel])
+
+    assert Keyword.equal?(default_channels,
+             events_channel: "public.events",
+             deleted_stream_channel: "public.deleted_streams"
+           )
+
+    schema = String.duplicate("x", 47)
+
+    long_channels =
+      Config.parse(schema: schema) |> Keyword.take([:events_channel, :deleted_stream_channel])
+
+    assert Keyword.equal?(long_channels,
+             events_channel: schema <> ".events",
+             deleted_stream_channel: schema <> ".deleted_streams"
+           )
+  end
+
   test "parse keys" do
     config = [
       username: "postgres",
@@ -395,6 +423,13 @@ defmodule EventStore.ConfigTest do
 
   defp assert_parsed_config(config, expected) do
     parsed = Config.parse(config)
+    schema = Keyword.fetch!(expected, :schema)
+
+    expected =
+      Keyword.merge(expected,
+        events_channel: schema <> ".events",
+        deleted_stream_channel: schema <> ".deleted_streams"
+      )
 
     assert Keyword.equal?(parsed, expected)
   end

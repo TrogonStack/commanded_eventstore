@@ -33,6 +33,19 @@ defmodule EventStore.Config.Parser do
         Keyword.put(config, key, get_config_value(value))
     end)
     |> Keyword.put(:pool, EventStore.Config.get_pool())
+    |> put_notification_channels()
+  end
+
+  defp put_notification_channels(config) do
+    schema = Keyword.fetch!(config, :schema)
+
+    if byte_size(schema) > 47 do
+      raise ArgumentError, "schema name cannot exceed 47 bytes"
+    end
+
+    config
+    |> Keyword.put(:events_channel, schema <> ".events")
+    |> Keyword.put(:deleted_stream_channel, schema <> ".deleted_streams")
   end
 
   # Converts a database url into a Keyword list
