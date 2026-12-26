@@ -11,6 +11,20 @@ defmodule EventStore.ConfigTest do
     end
   end
 
+  test "resolves notification channels from the configured schema" do
+    assert Config.parse([]) |> Keyword.take([:events_channel, :deleted_stream_channel]) == [
+             events_channel: "public.events",
+             deleted_stream_channel: "public.deleted_streams"
+           ]
+
+    schema = String.duplicate("x", 56)
+
+    assert Config.parse(schema: schema) |> Keyword.take([:events_channel, :deleted_stream_channel]) == [
+             events_channel: schema <> ".events",
+             deleted_stream_channel: schema <> ".delete"
+           ]
+  end
+
   test "parse keys" do
     config = [
       username: "postgres",
