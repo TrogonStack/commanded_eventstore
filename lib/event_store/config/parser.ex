@@ -1,6 +1,8 @@
 defmodule EventStore.Config.Parser do
   @moduledoc false
 
+  alias EventStore.Notifications.Channel
+
   @config_defaults [
     column_data_type: "bytea",
     correlation_id_type: "uuid",
@@ -33,10 +35,10 @@ defmodule EventStore.Config.Parser do
         Keyword.put(config, key, get_config_value(value))
     end)
     |> Keyword.put(:pool, EventStore.Config.get_pool())
-    |> validate_schema()
+    |> put_notification_channels()
   end
 
-  defp validate_schema(config) do
+  defp put_notification_channels(config) do
     schema = Keyword.fetch!(config, :schema)
 
     if byte_size(schema) > 56 do
@@ -44,6 +46,8 @@ defmodule EventStore.Config.Parser do
     end
 
     config
+    |> Keyword.put(:events_channel, schema <> ".events")
+    |> Keyword.put(:deleted_stream_channel, Channel.deleted_stream(schema))
   end
 
   # Converts a database url into a Keyword list

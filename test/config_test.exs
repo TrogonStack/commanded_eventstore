@@ -12,17 +12,23 @@ defmodule EventStore.ConfigTest do
   end
 
   test "resolves notification channels from the configured schema" do
-    assert Config.parse([]) |> Keyword.take([:events_channel, :deleted_stream_channel]) == [
+    default_channels =
+      Config.parse([]) |> Keyword.take([:events_channel, :deleted_stream_channel])
+
+    assert Keyword.equal?(default_channels,
              events_channel: "public.events",
              deleted_stream_channel: "public.deleted_streams"
-           ]
+           )
 
     schema = String.duplicate("x", 56)
 
-    assert Config.parse(schema: schema) |> Keyword.take([:events_channel, :deleted_stream_channel]) == [
+    long_channels =
+      Config.parse(schema: schema) |> Keyword.take([:events_channel, :deleted_stream_channel])
+
+    assert Keyword.equal?(long_channels,
              events_channel: schema <> ".events",
              deleted_stream_channel: schema <> ".delete"
-           ]
+           )
   end
 
   test "parse keys" do
@@ -417,6 +423,13 @@ defmodule EventStore.ConfigTest do
 
   defp assert_parsed_config(config, expected) do
     parsed = Config.parse(config)
+    schema = Keyword.fetch!(expected, :schema)
+
+    expected =
+      Keyword.merge(expected,
+        events_channel: schema <> ".events",
+        deleted_stream_channel: schema <> ".deleted_streams"
+      )
 
     assert Keyword.equal?(parsed, expected)
   end

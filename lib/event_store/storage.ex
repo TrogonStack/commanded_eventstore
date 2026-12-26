@@ -60,7 +60,9 @@ defmodule EventStore.Storage do
   @doc """
   Hard delete a stream by removing the stream and all its event.
   """
-  defdelegate hard_delete_stream(conn, stream_id, opts), to: DeleteStream, as: :hard_delete
+  defdelegate hard_delete_stream(conn, stream_id, channel, opts),
+    to: DeleteStream,
+    as: :hard_delete
 
   @doc """
   Create, or locate an existing, persistent subscription to a stream using a

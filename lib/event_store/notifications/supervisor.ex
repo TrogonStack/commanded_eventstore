@@ -21,6 +21,8 @@ defmodule EventStore.Notifications.Supervisor do
   def init({event_store, config}) do
     conn = Keyword.fetch!(config, :conn)
     schema = Keyword.fetch!(config, :schema)
+    events_channel = Keyword.fetch!(config, :events_channel)
+    deleted_stream_channel = Keyword.fetch!(config, :deleted_stream_channel)
     serializer = Keyword.fetch!(config, :serializer)
     query_timeout = Keyword.fetch!(config, :timeout)
     correlation_id_type = Keyword.get(config, :correlation_id_type, "uuid")
@@ -56,7 +58,8 @@ defmodule EventStore.Notifications.Supervisor do
          event_store: event_store,
          listen_to: postgrex_notifications_conn,
          query_timeout: query_timeout,
-         schema: schema,
+         events_channel: events_channel,
+         deleted_stream_channel: deleted_stream_channel,
          name: listener_name,
          hibernate_after: hibernate_after},
         {Publisher,

@@ -65,7 +65,11 @@ defmodule EventStore.Notifications.ListenerTest do
 
       start_supervised!(
         {Listener,
-         event_store: event_store, listen_to: @listen_to, query_timeout: 5_000, schema: "public"}
+         event_store: event_store,
+         listen_to: @listen_to,
+         query_timeout: 5_000,
+         events_channel: "public.events",
+         deleted_stream_channel: "public.deleted_streams"}
       )
 
       assert_receive {:"$gen_cast", :catch_up}
@@ -73,7 +77,7 @@ defmodule EventStore.Notifications.ListenerTest do
   end
 
   test "recognizes a legacy hard-delete notification for a short schema" do
-    state = %Listener{schema: "public", demand: 1}
+    state = %Listener{deleted_stream_channel: "public.deleted_streams", demand: 1}
     notification = {:notification, self(), make_ref(), "public.deleted_streams", "42"}
 
     assert {:noreply, [%StreamDeleted{stream_id: 42}], _state} =

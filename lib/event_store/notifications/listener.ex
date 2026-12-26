@@ -12,15 +12,16 @@ defmodule EventStore.Notifications.Listener do
   require Logger
 
   alias EventStore.Notifications
-  alias EventStore.Notifications.{Channel, Listener, Notification, StreamDeleted}
+  alias EventStore.Notifications.{Listener, Notification, StreamDeleted}
   alias EventStore.Subscriptions
 
   defstruct [
     :event_store,
+    :events_channel,
+    :deleted_stream_channel,
     :listen_to,
     :monitor_ref,
     :query_timeout,
-    :schema,
     :ref,
     demand: 0,
     queue: :queue.new()
@@ -33,13 +34,15 @@ defmodule EventStore.Notifications.Listener do
     event_store = Keyword.fetch!(listener_opts, :event_store)
     listen_to = Keyword.fetch!(listener_opts, :listen_to)
     query_timeout = Keyword.fetch!(listener_opts, :query_timeout)
-    schema = Keyword.fetch!(listener_opts, :schema)
+    events_channel = Keyword.fetch!(listener_opts, :events_channel)
+    deleted_stream_channel = Keyword.fetch!(listener_opts, :deleted_stream_channel)
 
     state = %Listener{
       event_store: event_store,
       listen_to: listen_to,
       query_timeout: query_timeout,
-      schema: schema
+      events_channel: events_channel,
+      deleted_stream_channel: deleted_stream_channel
     }
 
     GenStage.start_link(__MODULE__, state, start_opts)
@@ -73,11 +76,11 @@ defmodule EventStore.Notifications.Listener do
   # that is answered with `:ok` shows the connection is listening. Connecting can take longer
   # than any query timeout, so the call waits for as long as the connection is alive.
   def handle_info(:connecting, %Listener{} = state) do
-    %Listener{listen_to: listen_to, schema: schema} = state
+    %Listener{listen_to: listen_to, events_channel: events_channel} = state
 
     listener = self()
 
-    {:ok, _pid} = Task.start(fn -> await_listening(listener, listen_to, schema) end)
+    {:ok, _pid} = Task.start(fn -> await_listening(listener, listen_to, events_channel) end)
 
     {:noreply, [], state}
   end
@@ -97,10 +100,10 @@ defmodule EventStore.Notifications.Listener do
         inspect(channel) <> " with payload: " <> inspect(payload)
     )
 
-    %Listener{schema: schema} = state
+    %Listener{deleted_stream_channel: deleted_stream_channel} = state
 
     state =
-      if channel == Channel.deleted_stream(schema) do
+      if channel == deleted_stream_channel do
         StreamDeleted.new(payload) |> enqueue_first(state)
       else
         Notification.new(payload) |> enqueue(state)
@@ -125,8 +128,8 @@ defmodule EventStore.Notifications.Listener do
     dispatch_events([], state)
   end
 
-  defp await_listening(listener, listen_to, schema) do
-    case Postgrex.Notifications.listen(listen_to, schema <> ".events", timeout: :infinity) do
+  defp await_listening(listener, listen_to, events_channel) do
+    case Postgrex.Notifications.listen(listen_to, events_channel, timeout: :infinity) do
       {:ok, _ref} -> send(listener, :listening)
       {:eventually, _ref} -> :ok
     end
@@ -135,12 +138,15 @@ defmodule EventStore.Notifications.Listener do
   end
 
   defp listen_for_events(%Listener{} = state) do
-    %Listener{listen_to: listen_to, query_timeout: query_timeout, schema: schema} = state
-
-    channel = schema <> ".events"
+    %Listener{
+      listen_to: listen_to,
+      query_timeout: query_timeout,
+      events_channel: events_channel,
+      deleted_stream_channel: deleted_stream_channel
+    } = state
 
     ref =
-      case Postgrex.Notifications.listen(listen_to, channel, timeout: query_timeout) do
+      case Postgrex.Notifications.listen(listen_to, events_channel, timeout: query_timeout) do
         {:ok, ref} ->
           send(self(), :listening)
           ref
@@ -150,9 +156,7 @@ defmodule EventStore.Notifications.Listener do
       end
 
     {_listening_or_eventually, _ref} =
-      Postgrex.Notifications.listen(listen_to, Channel.deleted_stream(schema),
-        timeout: query_timeout
-      )
+      Postgrex.Notifications.listen(listen_to, deleted_stream_channel, timeout: query_timeout)
 
     monitor_ref = Process.monitor(listen_to)
 
