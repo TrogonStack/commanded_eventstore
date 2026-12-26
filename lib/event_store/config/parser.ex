@@ -43,17 +43,16 @@ defmodule EventStore.Config.Parser do
       raise ArgumentError, "schema name cannot exceed 56 bytes"
     end
 
-    {deleted_stream_channel, hard_delete_statement} =
+    deleted_stream_channel =
       if byte_size(schema) <= 47 do
-        {schema <> ".deleted_streams", :hard_delete_stream}
+        schema <> ".deleted_streams"
       else
-        {schema <> ".delete", :hard_delete_stream_long_schema}
+        schema <> ".delete"
       end
 
     config
     |> Keyword.put(:events_channel, schema <> ".events")
     |> Keyword.put(:deleted_stream_channel, deleted_stream_channel)
-    |> Keyword.put(:hard_delete_statement, hard_delete_statement)
   end
 
   # Converts a database url into a Keyword list

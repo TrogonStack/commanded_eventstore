@@ -428,8 +428,7 @@ defmodule EventStore.ConfigTest do
     expected =
       Keyword.merge(expected,
         events_channel: schema <> ".events",
-        deleted_stream_channel: schema <> ".deleted_streams",
-        hard_delete_statement: :hard_delete_stream
+        deleted_stream_channel: schema <> ".deleted_streams"
       )
 
     assert Keyword.equal?(parsed, expected)

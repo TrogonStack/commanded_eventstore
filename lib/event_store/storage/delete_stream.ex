@@ -32,12 +32,12 @@ defmodule EventStore.Storage.DeleteStream do
     end
   end
 
-  def hard_delete(conn, stream_id, statement, opts) do
+  def hard_delete(conn, stream_id, channel, opts) do
     {schema, opts} = Keyword.pop(opts, :schema)
 
-    query = apply(Statements, statement, [schema])
+    query = Statements.hard_delete_stream(schema)
 
-    case Postgrex.query(conn, query, [stream_id], opts) do
+    case Postgrex.query(conn, query, [stream_id, channel], opts) do
       {:ok, %Postgrex.Result{num_rows: 1, rows: [[^stream_id]]}} ->
         Logger.debug("Hard deleted stream #{inspect(stream_id)}")
 
