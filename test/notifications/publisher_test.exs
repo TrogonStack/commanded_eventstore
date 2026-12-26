@@ -777,11 +777,11 @@ defmodule EventStore.Notifications.PublisherTest do
     end
   end
 
-  test "long-schema hard delete on one store clears another store's cached events", %{
+  test "hard delete on one store clears another store's cached events at the schema limit", %{
     conn: conn,
     config: config
   } do
-    schema = "tenant_" <> String.duplicate("x", 43)
+    schema = "tenant_" <> String.duplicate("x", 40)
     writer = :long_schema_writer
     reader = :long_schema_reader
 
@@ -794,7 +794,7 @@ defmodule EventStore.Notifications.PublisherTest do
 
     reader_notifications = Module.concat([reader, Postgrex, Notifications])
     assert {:ok, _ref} = Postgrex.Notifications.listen(reader_notifications, schema <> ".events")
-    deleted_channel = schema <> ".delete"
+    deleted_channel = schema <> ".deleted_streams"
 
     assert {:ok, deleted_ref} =
              Postgrex.Notifications.listen(reader_notifications, deleted_channel)

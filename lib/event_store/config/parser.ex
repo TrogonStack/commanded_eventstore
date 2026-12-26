@@ -39,21 +39,14 @@ defmodule EventStore.Config.Parser do
   defp put_notification_channels(config) do
     schema = Keyword.fetch!(config, :schema)
 
-    if byte_size(schema) > 56 do
+    if byte_size(schema) > 47 do
       raise ArgumentError,
-            "schema name cannot exceed 56 bytes because the .events notification channel is limited to 63 bytes"
+            "schema name cannot exceed 47 bytes because the .deleted_streams notification channel is limited to 63 bytes"
     end
-
-    deleted_stream_channel =
-      if byte_size(schema) <= 47 do
-        schema <> ".deleted_streams"
-      else
-        schema <> ".delete"
-      end
 
     config
     |> Keyword.put(:events_channel, schema <> ".events")
-    |> Keyword.put(:deleted_stream_channel, deleted_stream_channel)
+    |> Keyword.put(:deleted_stream_channel, schema <> ".deleted_streams")
   end
 
   # Converts a database url into a Keyword list
