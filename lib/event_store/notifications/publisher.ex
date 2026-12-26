@@ -167,8 +167,13 @@ defmodule EventStore.Notifications.Publisher do
     %State{event_store: event_store} = state
 
     with {stream_uuid, events} <- read_events(notification, state) do
-      prepared = PubSub.prepare_events(event_store, stream_uuid, events)
-      send_current(notification, prepared, state)
+      if events != [] do
+        prepared = PubSub.prepare_events(event_store, stream_uuid, events)
+
+        if prepared.deliveries != [] do
+          send_current(notification, prepared, state)
+        end
+      end
     end
 
     state
