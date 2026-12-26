@@ -633,10 +633,6 @@ defmodule EventStore.Notifications.PublisherTest do
                [["1", "2"], ["3"], ["last"]]
     end
 
-    # A range of `$all` which contained a hard deleted event is read with a limit, so the read
-    # which stands in for it returns the events following the range, as it did before the `$all`
-    # stream was read ahead, and those events are then published a second time.
-    @tag :skip
     test "hard before the publisher read its events, publishes each `$all` event once" do
       %{all_collector: all_collector} = hard_delete_before_publishing()
 
