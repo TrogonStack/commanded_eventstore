@@ -4,7 +4,7 @@ defmodule EventStore.Notifications.ListenerTest do
   @moduletag :capture_log
 
   alias EventStore.{EventFactory, PubSub, Wait}
-  alias EventStore.Notifications.Listener
+  alias EventStore.Notifications.{Listener, StreamDeleted}
 
   @listener TestEventStore.EventStore.Notifications.Listener
   @listen_to TestEventStore.Postgrex.Notifications
@@ -70,6 +70,14 @@ defmodule EventStore.Notifications.ListenerTest do
 
       assert_receive {:"$gen_cast", :catch_up}
     end
+  end
+
+  test "recognizes a legacy hard-delete notification for a short schema" do
+    state = %Listener{schema: "public", demand: 1}
+    notification = {:notification, self(), make_ref(), "public.deleted_streams", "42"}
+
+    assert {:noreply, [%StreamDeleted{stream_id: 42}], _state} =
+             Listener.handle_info(notification, state)
   end
 
   describe "connecting" do

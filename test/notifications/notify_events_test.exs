@@ -11,7 +11,7 @@ defmodule EventStore.Notifications.NotifyEventsTest do
     {:ok, ref1} = Postgrex.Notifications.listen(conn1, "public.events")
     {:ok, ref2} = Postgrex.Notifications.listen(conn2, "example.events")
 
-    [ref1: ref1, ref2: ref2]
+    [conn1: conn1, ref1: ref1, ref2: ref2]
   end
 
   test "should notify events when appended", %{ref1: ref} do
@@ -36,6 +36,26 @@ defmodule EventStore.Notifications.NotifyEventsTest do
     append_events(stream_uuid, 3)
 
     refute_receive {:notification, _connection_pid, ^ref2, _channel, _payload}
+  end
+
+  test "hard deletes remain visible on the legacy channel for short schemas", %{conn1: conn} do
+    start_supervised!({TestEventStore, name: :legacy_channel_store, enable_hard_deletes: true})
+
+    assert {:ok, ref} = Postgrex.Notifications.listen(conn, "public.deleted_streams")
+
+    stream_uuid = "legacy-delete-stream"
+
+    assert :ok =
+             TestEventStore.append_to_stream(stream_uuid, 0, EventFactory.create_events(1),
+               name: :legacy_channel_store
+             )
+
+    assert :ok =
+             TestEventStore.delete_stream(stream_uuid, :any_version, :hard,
+               name: :legacy_channel_store
+             )
+
+    assert_receive {:notification, _connection_pid, ^ref, "public.deleted_streams", _stream_id}
   end
 
   defp append_events(stream_uuid, count, expected_version \\ 0) do
