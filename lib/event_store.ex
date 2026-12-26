@@ -93,8 +93,10 @@ defmodule EventStore do
   single Postgres database, but with their data isolated and segregated by
   schema.
 
-  Schema names must be at most 56 bytes because notification channel names
-  include the schema name and PostgreSQL limits channel names to 63 bytes.
+  Schema names must be at most 56 bytes because `<schema>.events` must fit
+  PostgreSQL's 63-byte notification channel limit. Hard-delete notifications
+  use `<schema>.deleted_streams` for schema names up to 47 bytes, and
+  `<schema>.delete` for names from 48 to 56 bytes.
 
   Note the `mix event_store.<task>` tasks to create, initialize, and drop an
   event store database will also handle creating and/or dropping the schema.
